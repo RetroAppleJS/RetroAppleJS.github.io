@@ -572,28 +572,76 @@ function EMU_HD20_targetSlot(request)
 
 async function EMU_HD20_loadFromURL(request)
 {
-    // Never use arbitrary URLs supplied by the query string. Use the same
-    // deployment's disks/ directory (also works in branch previews).
-    var url="disks/"+request.filename.split("/").map(encodeURIComponent).join("/");
+    // Resolve only within the repository's disks/ tree. A file:// launch
+    // cannot fetch sibling file:// assets in Chromium/Safari due to browser
+    // origin rules; use the corresponding published repository asset instead.
+    // HTTP(S) branch previews always use their own deployment, not main.
+    var diskPath="disks/"+request.filename.split("/").map(encodeURIComponent).join("/");
+    var localFile=typeof(document)!=="undefined" && document.location &&
+        document.location.protocol==="file:";
+    var url=localFile
+        ? "https://raw.githubusercontent.com/RetroAppleJS/RetroAppleJS.github.io/main/"+diskPath
+        : diskPath;
     var slotN=EMU_HD20_targetSlot(request);
-    var response=await fetch(url);
+
+    var response;
+    try { response=await fetch(url); }
+    catch(error)
+    {
+        throw new Error("Cannot fetch HD20 image "+url+
+            (localFile ? " (a file:// launch needs network access to the published repository)" : "")+
+            ": "+(error && error.message || error));
+    }
     if(!response.ok) throw new Error("HD20 image HTTP "+response.status+": "+url);
     var bytes=new Uint8Array(await response.arrayBuffer());
+
     if(/\.gz$/i.test(request.filename))
     {
-        var inflater=new pako.Inflate();
-        inflater.push(bytes,true); // pako auto-detects gzip (RFC 1952).
-        if(inflater.err || !inflater.result)
-            throw new Error("HD20 gzip decompression failed: "+(inflater.msg || inflater.err));
-        bytes=inflater.result;
+        // Some static servers set Content-Encoding:gzip and fetch() already
+        // returns the 20 MiB decompressed entity body. Avoid inflating twice.
+        var gzipMagic=bytes.length>=2 && bytes[0]===0x1F && bytes[1]===0x8B;
+        if(gzipMagic)
+        {
+            if(typeof(pako)==="undefined" || typeof(pako.ungzip)!=="function")
+                throw new Error("HD20 gzip support is unavailable");
+            try { bytes=pako.ungzip(bytes); }
+            catch(err) { throw new Error("HD20 gzip decompression failed: "+(err.message || err)); }
+        }
+        else if(bytes.length===20971520)
+            console.info("HD20 gzip was already decoded by the browser: "+url);
+        else
+            throw new Error("HD20 .po.gz response is neither gzip nor a decoded 20 MiB image: "+url);
     }
+
     if(bytes.length!==20971520)
         throw new Error("HD20 image is "+bytes.length+" bytes; expected 20971520");
     var imageName=request.filename.replace(/\.gz$/i,"");
     if(EMU_mountDiskImage(bytes,slotN,"HD20",imageName,request.unit)!==true)
         throw new Error("HD20 image rejected by LIRON unit "+request.unit);
-    console.log("HD20 startup preload ready; slot "+(slotN-1)+
-        ", unit "+request.unit+": "+imageName);
+
+    // Check the *resident SmartPort device*, not just the download success.
+    // An unformatted placeholder would otherwise be mistaken for a mount.
+    var target=EMU_smartportDevice(slotN,request.unit,"HD20");
+    var state=target && typeof(target.getState)==="function" ? target.getState() : null;
+    var expectedName=imageName.split("/").pop();
+    if(!state || !state.mediaLoaded || state.mediaFilename!==expectedName)
+        throw new Error("HD20 mount verification failed for "+expectedName+
+            "; current device reports "+(state ? (state.mediaFilename || "UNFORMATTED-HD20.po") : "no device"));
+
+    // Match the refresh used for the interactive LIRON file picker, so the
+    // unit's label changes from UNFORMATTED-HD20.po immediately.
+    var io=apple2plus.hwObj().io, liron=io.SLOT2obj(slotN);
+    if(liron && typeof(liron.deviceToolSyncMediaControls)==="function")
+        liron.deviceToolSyncMediaControls(request.unit);
+    if(io && typeof(io.refreshDeviceToolboxes)==="function")
+        io.refreshDeviceToolboxes({
+            "id":"devices",
+            "default_slot":typeof(io.slot2ID)==="function" ? io.slot2ID(slotN) : undefined
+        });
+
+    console.log("HD20 startup preload verified; slot "+(slotN-1)+
+        ", unit "+request.unit+": "+expectedName+
+        (localFile ? " (downloaded from GitHub for file:// compatibility)" : ""));
     return true;
 }
 
