@@ -22,6 +22,23 @@ const states = {
         const next = new URL(window.location.href);
         const args = next.searchParams;
 
+        // Explicitly remove the live slot-6 peripheral before switching to
+        // LIRON. Apple2IO indexes physical PR#6 as slots[7]. This is a true
+        // unmount (devices, I/O actions and memory mapping), not a UI change.
+        // The new page will rebuild the slot plan and mount LIRON from scratch.
+        const io = typeof apple2plus !== "undefined" && apple2plus
+            && typeof apple2plus.hwObj === "function"
+            ? apple2plus.hwObj()?.io : null;
+        const slot = io?.slots?.[7];
+        const installed = slot?.peripheral;
+        if (installed && installed.id?.PCODE !== "LIRON") {
+            const pcode = installed.id?.PCODE || "unknown";
+            if (typeof io.unmount !== "function" || io.unmount(7) !== true)
+                throw new Error("Cannot unmount " + pcode + " from PR#6.");
+            data.unmounted = pcode;
+            console.log("Unmounted " + pcode + " from PR#6.");
+        }
+
         // Preserve other explicitly selected peripheral slots, replacing only PR#6.
         const slots = (args.get("slots") || "").split(",")
             .map(s => s.trim())
