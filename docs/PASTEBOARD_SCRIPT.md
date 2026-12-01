@@ -136,6 +136,24 @@ The current script text is retained when the popup is hidden and reopened,
 but is **not yet saved across page reloads**. Import/export and the example
 library are planned for a later phase.
 
+### LIRON HD20 autoboot example
+
+[PASTEBOARD_LIRON_HD20_Autoboot.js](../scripts/Pasteboard/PASTEBOARD_LIRON_HD20_Autoboot.js)
+is a **State Machine** script that selects the patched Apple II+ `A2P_RL`
+monitor ROM, mounts LIRON in physical slot 6, and requests SmartPort HD20
+unit 1. The script reopens the current emulator page with URL parameters
+so the existing deterministic startup path can mount the image **before
+the first 6502 instruction executes**. Since this causes a page reload,
+the Pasteboard Script console and in-memory script state are reset.
+
+The repository currently ships `disks/ProDos/BLANK_HD20.po.gz`. The
+uncompressed `.po` path requires adding that file to the deployment.
+The volume's name is *BLANK*; an actual ProDOS boot requires a bootable
+image with the appropriate system files.
+
+Store new Pasteboard examples under `scripts/Pasteboard/` rather than
+`docs/examples/`.
+
 ## API
 
 Every operation that reaches the emulator is asynchronous. Use `await`.
@@ -310,7 +328,7 @@ the page is not currently visible on the monitor.
 ### State Machine recording example
 
 The sample
-[\`docs/examples/PASTEBOARD_Graphics_AnimatedGIF.js\`](examples/PASTEBOARD_Graphics_AnimatedGIF.js)
+[\`scripts/Pasteboard/PASTEBOARD_Graphics_AnimatedGIF.js\`](../scripts/Pasteboard/PASTEBOARD_Graphics_AnimatedGIF.js)
 records changed HGR frames over five seconds using the existing frame
 scheduler, then exports an animation. Its \`ctx.data\` counters show how
 many frames were stored and how many were ignored.
@@ -494,7 +512,7 @@ display.
 
 Open PASTEBOARD SCRIPT, click **ProDOS Demo** (which automatically
 selects **State Machine**), then **RUN**. The same source is available as
-[`docs/examples/PASTEBOARD_ProDOS8_Offline_Boot.js`](examples/PASTEBOARD_ProDOS8_Offline_Boot.js)
+[`scripts/Pasteboard/PASTEBOARD_ProDOS8_Offline_Boot.js`](../scripts/Pasteboard/PASTEBOARD_ProDOS8_Offline_Boot.js)
 and can be shared through a compressed `?pscriptMode=state` URI. The demo:
 
 1. Hides the Script companion so the Apple II display is unobstructed.
@@ -546,7 +564,7 @@ and update the prompt pattern.
 ## Planned API extensions
 
 Disk II embedded offline mounting and keyboard-poll readiness are now available.
-Future work includes paddle/mouse capture, LIRON disk loading, remote disk
+Future work includes paddle/mouse capture, in-page LIRON disk loading, remote disk
 URLs, and compatible peripheral provisioning/deprovisioning. Phase 3 will add script
 import/export, persistence, reusable example macros and more elaborate
 automation/regression helpers.
