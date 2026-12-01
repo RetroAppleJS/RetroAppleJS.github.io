@@ -629,20 +629,94 @@ async function EMU_HD20_loadFromURL(request)
             "; current device reports "+(state ? (state.mediaFilename || "UNFORMATTED-HD20.po") : "no device"));
 
     // Match the refresh used for the interactive LIRON file picker, so the
-    // unit's label changes from UNFORMATTED-HD20.po immediately.
-    var io=apple2plus.hwObj().io, liron=io.SLOT2obj(slotN);
-    if(liron && typeof(liron.deviceToolSyncMediaControls)==="function")
-        liron.deviceToolSyncMediaControls(request.unit);
-    if(io && typeof(io.refreshDeviceToolboxes)==="function")
-        io.refreshDeviceToolboxes({
-            "id":"devices",
-            "default_slot":typeof(io.slot2ID)==="function" ? io.slot2ID(slotN) : undefined
-        });
+    // unit's label changes from UNFORMATTED-HD20.po immediately. UI failures
+    // must not turn a successfully mounted disk into a reported boot failure.
+    try
+    {
+        var io=apple2plus.hwObj().io, liron=io.SLOT2obj(slotN);
+        if(liron && typeof(liron.deviceToolSyncMediaControls)==="function")
+            liron.deviceToolSyncMediaControls(request.unit);
+        if(io && typeof(io.refreshDeviceToolboxes)==="function")
+            io.refreshDeviceToolboxes({
+                "id":"devices",
+                "default_slot":typeof(io.slot2ID)==="function" ? io.slot2ID(slotN) : undefined
+            });
+    }
+    catch(uiError) { console.warn("HD20 media mounted, but device controls could not refresh",uiError); }
 
     console.log("HD20 startup preload verified; slot "+(slotN-1)+
         ", unit "+request.unit+": "+expectedName+
         (localFile ? " (downloaded from GitHub for file:// compatibility)" : ""));
     return true;
+}
+
+/*
+ * A required HD20 image is not an optional cosmetic preference. Do not start
+ * the 6502 against the auto-attached unformatted placeholder on load failure.
+ * Keep the boot stopped and offer a retry or an explicit opt-in to continue.
+ */
+function EMU_HD20_preloadFailure(error,request,startCPU)
+{
+    var message="HD20 preload failed: "+(error && error.message || error);
+    console.error(message,error);
+
+    var previous=document.getElementById("EMU_hd20_preload_error");
+    if(previous) previous.remove();
+
+    var panel=document.createElement("section");
+    panel.id="EMU_hd20_preload_error";
+    panel.setAttribute("role","alert");
+    panel.style.cssText="position:fixed;top:20px;left:50%;transform:translateX(-50%);"+
+        "z-index:2500;box-sizing:border-box;width:min(600px,calc(100vw - 32px));"+
+        "padding:12px;background:#fff3e1;color:#282828;border:2px solid #bc6900;"+
+        "box-shadow:0 6px 24px rgba(0,0,0,.4);font:13px/1.5 Arial,sans-serif";
+
+    var heading=document.createElement("strong");
+    heading.textContent="LIRON HD20 — startup halted";
+    var detail=document.createElement("p");
+    detail.textContent=message;
+    var hint=document.createElement("p");
+    hint.textContent="The default UNFORMATTED-HD20.po has NOT been substituted for the requested image. "+
+        "Check the path and network access, then retry, or explicitly continue without the image.";
+    var actions=document.createElement("div");
+    actions.style.cssText="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap";
+    var retry=document.createElement("button");
+    retry.textContent="Retry HD20 load";
+    retry.type="button";
+    retry.disabled=!request;
+    retry.onclick=async function()
+    {
+        retry.disabled=true;
+        detail.textContent="Loading HD20 image...";
+        try
+        {
+            await EMU_HD20_loadFromURL(request);
+            panel.remove();
+            startCPU();
+        }
+        catch(err)
+        {
+            detail.textContent="HD20 preload failed: "+(err && err.message || err);
+            console.error(detail.textContent,err);
+            retry.disabled=false;
+        }
+    };
+    var skip=document.createElement("button");
+    skip.type="button";
+    skip.textContent="Continue without requested image";
+    skip.onclick=function()
+    {
+        panel.remove();
+        startCPU();
+    };
+    actions.appendChild(retry);
+    actions.appendChild(skip);
+    panel.appendChild(heading);
+    panel.appendChild(detail);
+    panel.appendChild(hint);
+    panel.appendChild(actions);
+    document.body.appendChild(panel);
+    return panel;
 }
 
 /*
@@ -900,9 +974,9 @@ function EMU_init()
 
     // A LIRON + HD20 startup must not execute the first 6502 instruction
     // until the compressed 20 MiB hard disk has been fetched and installed.
-    var hd20Startup=null;
+    var hd20Startup=null, hd20StartupError=null;
     try { hd20Startup=EMU_HD20_urlRequest(oCOM.URL.uri); }
-    catch(err) { console.error("HD20 startup URL rejected:",err); }
+    catch(err) { hd20StartupError=err; console.error("HD20 startup URL rejected:",err); }
 
     apple2plus.restart(); // mounts LIRON and its auto-attached HD20 unit 1
 
@@ -912,17 +986,26 @@ function EMU_init()
         delete _o.D1_DIR_filename;
     }
 
-    if(hd20Startup)
+    if(hd20Startup || hd20StartupError)
     {
-        EMU_HD20_loadFromURL(hd20Startup).then(
-            function(){ appleIntervalHandle=EMU_systemSchedulerStart(); },
-            function(err)
+        var startAfterHD20=function()
+        {
+            appleIntervalHandle=EMU_systemSchedulerStart();
+        };
+        if(hd20StartupError)
+            // Even malformed HD20_DIR must not boot the unformatted placeholder.
+            Promise.resolve().then(function()
             {
-                console.error("HD20 startup image could not be preloaded:",err);
-                // Keep the emulator usable even when an image URL is invalid.
-                appleIntervalHandle=EMU_systemSchedulerStart();
-            }
-        );
+                EMU_HD20_preloadFailure(hd20StartupError,null,startAfterHD20);
+            });
+        else
+            EMU_HD20_loadFromURL(hd20Startup).then(
+                startAfterHD20,
+                function(err)
+                {
+                    EMU_HD20_preloadFailure(err,hd20Startup,startAfterHD20);
+                }
+            );
     }
     else appleIntervalHandle=EMU_systemSchedulerStart();
 
