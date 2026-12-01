@@ -620,7 +620,7 @@ function EMU_HD20_mountBytes(bytes,request,source)
         else if(bytes.length===20971520)
             console.info("HD20 gzip was already decoded by the browser: "+source);
         else
-            throw new Error("HD20 .po.gz response is neither gzip nor a decoded 20 MiB image: "+url);
+            throw new Error("HD20 .po.gz response is neither gzip nor a decoded 20 MiB image: "+source);
     }
 
     if(bytes.length!==20971520)
