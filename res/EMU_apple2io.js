@@ -219,6 +219,7 @@ function EMU_applyURLSlotOverrides(slotR, raw, catalog, physicalSlots, discovere
         var defaults = slotR.slotMap[slotIndex];
         if(!Array.isArray(defaults)) return;
         var retained = defaults.filter(function(code) { return !relocatedCodes.has(code); });
+        if(retained.length===defaults.length) return; // no relocation in this slot
         if(retained.length) slotR.slotMap[slotIndex] = retained;
         else delete slotR.slotMap[slotIndex];
     });
