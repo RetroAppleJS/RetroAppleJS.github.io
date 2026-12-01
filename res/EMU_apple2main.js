@@ -582,7 +582,8 @@ async function EMU_HD20_loadFromURL(request)
     var url=localFile
         ? "https://raw.githubusercontent.com/RetroAppleJS/RetroAppleJS.github.io/main/"+diskPath
         : diskPath;
-    var slotN=EMU_HD20_targetSlot(request);
+    // Validate the target before initiating any network transfer.
+    EMU_HD20_targetSlot(request);
 
     var response;
     try { response=await fetch(url); }
@@ -595,6 +596,15 @@ async function EMU_HD20_loadFromURL(request)
     if(!response.ok) throw new Error("HD20 image HTTP "+response.status+": "+url);
     var bytes=new Uint8Array(await response.arrayBuffer());
 
+    return EMU_HD20_mountBytes(bytes,request,url);
+}
+
+// Shared by URL fetches and user-selected local files. A file picker is
+// necessary for offline file:// launches: browsers disallow direct JS
+// reads of arbitrary sibling files without user consent.
+function EMU_HD20_mountBytes(bytes,request,source)
+{
+    var slotN=EMU_HD20_targetSlot(request);
     if(/\.gz$/i.test(request.filename))
     {
         // Some static servers set Content-Encoding:gzip and fetch() already
@@ -608,7 +618,7 @@ async function EMU_HD20_loadFromURL(request)
             catch(err) { throw new Error("HD20 gzip decompression failed: "+(err.message || err)); }
         }
         else if(bytes.length===20971520)
-            console.info("HD20 gzip was already decoded by the browser: "+url);
+            console.info("HD20 gzip was already decoded by the browser: "+source);
         else
             throw new Error("HD20 .po.gz response is neither gzip nor a decoded 20 MiB image: "+url);
     }
@@ -646,7 +656,7 @@ async function EMU_HD20_loadFromURL(request)
 
     console.log("HD20 startup preload verified; slot "+(slotN-1)+
         ", unit "+request.unit+": "+expectedName+
-        (localFile ? " (downloaded from GitHub for file:// compatibility)" : ""));
+        " ("+source+")");
     return true;
 }
 
@@ -676,8 +686,9 @@ function EMU_HD20_preloadFailure(error,request,startCPU)
     var detail=document.createElement("p");
     detail.textContent=message;
     var hint=document.createElement("p");
-    hint.textContent="The default UNFORMATTED-HD20.po has NOT been substituted for the requested image. "+
-        "Check the path and network access, then retry, or explicitly continue without the image.";
+    hint.textContent="The requested image is not mounted. The CPU has not started, "+
+        "so it will not boot the default UNFORMATTED-HD20.po unless you explicitly continue. "+
+        "Retry the download or select the local .po/.po.gz file.";
     var actions=document.createElement("div");
     actions.style.cssText="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap";
     var retry=document.createElement("button");
@@ -709,7 +720,42 @@ function EMU_HD20_preloadFailure(error,request,startCPU)
         panel.remove();
         startCPU();
     };
+    // Local file selection also works offline for file:// users.
+    var picker=document.createElement("input");
+    picker.type="file";
+    picker.accept=".po,.gz,.po.gz";
+    picker.setAttribute("aria-label","Choose local HD20 .po or .po.gz image");
+    picker.disabled=!request;
+    picker.onchange=async function()
+    {
+        var file=picker.files && picker.files[0];
+        if(!file || !request) return;
+        picker.disabled=true;
+        retry.disabled=true;
+        detail.textContent="Mounting local HD20 image "+file.name+"...";
+        try
+        {
+            var bytes=new Uint8Array(await file.arrayBuffer());
+            var selected={
+                filename:file.name,
+                slot:request.slot,
+                unit:request.unit
+            };
+            EMU_HD20_mountBytes(bytes,selected,"local file picker");
+            panel.remove();
+            startCPU();
+        }
+        catch(err)
+        {
+            detail.textContent="Local HD20 image failed: "+(err && err.message || err);
+            console.error(detail.textContent,err);
+            picker.disabled=false;
+            retry.disabled=false;
+            picker.value="";
+        }
+    };
     actions.appendChild(retry);
+    actions.appendChild(picker);
     actions.appendChild(skip);
     panel.appendChild(heading);
     panel.appendChild(detail);
