@@ -141,10 +141,14 @@ library are planned for a later phase.
 [PASTEBOARD_LIRON_HD20_Autoboot.js](../scripts/Pasteboard/PASTEBOARD_LIRON_HD20_Autoboot.js)
 is a **State Machine** script that selects the patched Apple II+ `A2P_RL`
 monitor ROM, mounts LIRON in physical slot 6, and requests SmartPort HD20
-unit 1. The script reopens the current emulator page with URL parameters
-so the existing deterministic startup path can mount the image **before
-the first 6502 instruction executes**. Since this causes a page reload,
-the Pasteboard Script console and in-memory script state are reset.
+unit 1. It first **unmounts the currently installed peripheral in PR#6**
+(usually the default DISKII) through Apple2IO, then reopens the emulator
+page with URL parameters. On startup, the slot override explicitly removes
+the DISKII default assignment before installing LIRON, and the HD20 loader
+mounts unit 1 **before the first 6502 instruction executes**.
+Percent-encoded `slots=6%3ALIRON` from `URLSearchParams` is supported.
+Since the script causes a page reload, the Pasteboard Script console and
+in-memory script state are reset.
 
 The repository currently ships `disks/ProDos/BLANK_HD20.po.gz`. The
 uncompressed `.po` path requires adding that file to the deployment.
