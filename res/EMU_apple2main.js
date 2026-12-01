@@ -610,15 +610,15 @@ function EMU_HD20_mountBytes(bytes,request,source)
         // Some static servers set Content-Encoding:gzip and fetch() already
         // returns the 20 MiB decompressed entity body. Avoid inflating twice.
         var gzipMagic=bytes.length>=2 && bytes[0]===0x1F && bytes[1]===0x8B;
-        if(gzipMagic)
+        if(bytes.length===20971520)
+            console.info("HD20 gzip was already decoded by the browser: "+source);
+        else if(gzipMagic)
         {
             if(typeof(pako)==="undefined" || typeof(pako.ungzip)!=="function")
                 throw new Error("HD20 gzip support is unavailable");
             try { bytes=pako.ungzip(bytes); }
             catch(err) { throw new Error("HD20 gzip decompression failed: "+(err.message || err)); }
         }
-        else if(bytes.length===20971520)
-            console.info("HD20 gzip was already decoded by the browser: "+source);
         else
             throw new Error("HD20 .po.gz response is neither gzip nor a decoded 20 MiB image: "+source);
     }
