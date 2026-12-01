@@ -137,6 +137,16 @@ function EMU_applyURLSlotOverrides(slotR, raw, catalog, physicalSlots, discovere
         return result;
     }
 
+    // COM_MAIN.URL.parse() retains percent encoding, whereas scripts using
+    // URLSearchParams serialize "6:LIRON" as "6%3ALIRON" (and commas as %2C).
+    // Decode once before validation, keeping the strict slot/PCODE grammar.
+    try { raw=decodeURIComponent(raw); }
+    catch(error)
+    {
+        result.warnings.push("invalid percent-encoding in slots override");
+        return result;
+    }
+
     var requestedSlots = new Set();
     var accepted = [];
     raw.split(",").forEach(function(part)
@@ -215,8 +225,12 @@ function EMU_applyURLSlotOverrides(slotR, raw, catalog, physicalSlots, discovere
 
     accepted.forEach(function(a)
     {
-        if(a.PCODE==="NONE") delete slotR.slotMap[a.internalSlot];
-        else slotR.slotMap[a.internalSlot] = [a.PCODE];
+        // Unmount the configured default (typically DISKII in PR#6) from
+        // the startup slot plan BEFORE assigning its replacement. This is
+        // intentional even when the replacement is a different PCODE.
+        // On page reload, Apple2IO.restart() then mounts only LIRON in PR#6.
+        delete slotR.slotMap[a.internalSlot];
+        if(a.PCODE!=="NONE") slotR.slotMap[a.internalSlot] = [a.PCODE];
         result.applied.push({"slot":a.slot,"PCODE":a.PCODE});
     });
     return result;
