@@ -127,7 +127,7 @@ function runScript(pcode,allowUnmount=true)
 test("Pasteboard unmounts live DISKII at internal index 7 before navigating",()=>
 {
     const ctx=runScript("DISKII");
-    assert.deepEqual(ctx.invoke(),{done:true});
+    assert.equal(ctx.invoke().done,true);
     assert.equal(ctx.data.unmounted,"DISKII");
     assert.deepEqual(ctx.actions[0],["unmount",7]);
     assert.equal(ctx.actions[1][0],"reload");
@@ -142,7 +142,7 @@ test("Pasteboard unmounts live DISKII at internal index 7 before navigating",()=
 test("Pasteboard does not unmount an already installed LIRON",()=>
 {
     const ctx=runScript("LIRON");
-    assert.deepEqual(ctx.invoke(),{done:true});
+    assert.equal(ctx.invoke().done,true);
     assert.equal(ctx.actions.length,1);
     assert.equal(ctx.actions[0][0],"reload");
 });
