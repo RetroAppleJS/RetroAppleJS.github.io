@@ -9,6 +9,11 @@
  * Change imagePath to "disks/ProDos/BLANK_HD20.po" only if you have added
  * that uncompressed file to your deployment's disks/ folder.
  *
+ * The startup loader now verifies the real SmartPort unit and refreshes the
+ * visible filename. On failure it HALTS autoboot and offers Retry / Choose
+ * local .po or .po.gz / Continue without image. For file:// launches the
+ * automatic request uses GitHub; the file chooser works offline.
+ *
  * IMPORTANT: A blank HD20 image may not contain the ProDOS boot files.
  */
 const imagePath = "disks/ProDos/BLANK_HD20.po.gz";
@@ -61,6 +66,8 @@ const states = {
 
         data.bootURL = next.toString();
         console.log("Reloading Apple II+ with LIRON PR#6, A2P_RL ROM and", imagePath);
+        console.log("The next page verifies HD20 unit 1; on failure it will "+
+            "stop autoboot and offer Retry or local-file selection.");
         if (window.location.protocol === "file:")
             console.warn("Local file:// startup image loading may be blocked; use a web-served copy.");
 
