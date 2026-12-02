@@ -406,65 +406,123 @@ test("real PasteBoard routes scripted text to the active A2KBD device", () => {
     }]);
 });
 
-test("Example button restores the starter script and never references the removed worker", () => {
-    const nodes={};
+test("Pasteboard upload/download and catalog swap replace example buttons", async () => {
+    const nodes={}, downloads=[], http=[], trace=[];
+    let catalogConfig=null;
     function makeElement(tag) {
         const element={
-            tagName:tag,
-            style:{},
-            children:[],
-            hidden:false,
-            value:"",
-            addEventListener(){},
+            tagName:tag, style:{}, children:[], hidden:false, disabled:false,
+            value:"", textContent:"", listeners:{},
+            addEventListener(kind,handler){this.listeners[kind]=handler;},
             setAttribute(){},
-            focus(){},
+            focus(){trace.push(["focus",this.id || tag]);},
+            click(){trace.push(["click",this.id || tag]);},
             querySelector(){return null;},
             appendChild(child){this.children.push(child);}
         };
         Object.defineProperty(element,"innerHTML",{
             set(markup) {
-                const ids=/\bid="(EMU_pasteboardScript[^"]+)"/g;
+                const ids=/\\bid="(EMU_pasteboardScript[^"]+)"/g;
                 let match;
                 while((match=ids.exec(markup))!==null)
-                    if(!nodes[match[1]]) nodes[match[1]]=makeElement("button");
+                    if(!nodes[match[1]]) {
+                        nodes[match[1]]=makeElement("button");
+                        nodes[match[1]].id=match[1];
+                    }
             }
         });
         return element;
     }
     const dom={
-        getElementById(id){return nodes[id]||null;},
+        getElementById(id){return nodes[id] || null;},
         createElement:makeElement,
         body:{appendChild(node){nodes[node.id]=node;}}
     };
     nodes.EMU_pasteboardScriptToggle=makeElement("button");
+    const cat={
+        create(cfg){
+            catalogConfig=cfg;
+            return {open(){
+                trace.push(["catalog-open",cfg.basepath]);
+                return true;
+            }};
+        },
+        close(id){
+            assert.equal(id,"pasteboardSourceCat");
+            nodes.EMU_pasteboardScriptCatalog.hidden=true;
+            catalogConfig.onClose();
+            return true;
+        },
+        githubRawURL(arg){return "https://raw.githubusercontent.com/"+arg.owner+"/"+arg.repo+"/main/"+arg.path;}
+    };
     const host={
-        document:dom,
+        document:dom, oCOM:{
+            CATALOG:cat,
+            Download(name,data){downloads.push({name,bytes:Array.from(data)});},
+            GetHTTP(url,type,success){
+                http.push({url,type});
+                success.call({status:200,responseText:"console.log('catalog loaded but not executed');"});
+            }
+        },
         EMU_COMPANION_LAYOUT:{position(){return true;}}
     };
-    vm.runInNewContext(hostSource,{window:host});
+    vm.runInNewContext(hostSource,{window:host,TextEncoder});
     const script=host.EMU_PASTEBOARD_SCRIPT;
     assert.equal(script.ui.open(),true);
     const editor=nodes.EMU_pasteboardScriptEditor;
-    const example=nodes.EMU_pasteboardScriptExample;
+    const filename=nodes.EMU_pasteboardScriptFileName;
+    const catalog=nodes.EMU_pasteboardScriptCatalog;
+    const picker=nodes.EMU_pasteboardScriptFileInput;
+    catalog.hidden=true;
     assert.match(editor.value,/const states =/);
-    assert.match(editor.value,/data\.polls/);
-    editor.value="// Changed manually";
-    assert.doesNotThrow(()=>example.onclick());
-    assert.match(editor.value,/const states =/);
-    assert.equal(script.ui.setMode("program"),true);
-    assert.match(editor.value,/PRINT 6\*7/);
-    editor.value="// Modified Program";
-    assert.doesNotThrow(()=>example.onclick());
-    assert.match(editor.value,/PRINT 6\*7/);
-    assert.equal(script.ui.setMode("state"),true);
-    assert.match(editor.value,/const states =/);
-    assert.doesNotThrow(()=>nodes.EMU_pasteboardScriptProDOS.onclick());
+    assert.equal(nodes.EMU_pasteboardScriptExample,undefined);
+    assert.equal(nodes.EMU_pasteboardScriptProDOS,undefined);
+    assert.ok(nodes.EMU_pasteboardScriptUpload);
+    assert.ok(nodes.EMU_pasteboardScriptDownload);
+    assert.ok(nodes.EMU_pasteboardScriptCatalogButton);
+
+    editor.value="console.log('download me')";
+    filename.value="../test:source.js";
+    assert.equal(nodes.EMU_pasteboardScriptDownload.onclick(),true);
+    assert.equal(downloads.length,1);
+    assert.equal(downloads[0].name,"test_source.js");
+    assert.equal(new TextDecoder().decode(Uint8Array.from(downloads[0].bytes)),editor.value);
+
+    picker.files=[{
+        name:"uploaded.js", size:80,
+        async text(){return 'const initialState="start"; const states={start:()=>({done:true})};';}
+    }];
+    assert.equal(await picker.listeners.change(),true);
+    assert.equal(picker.value,"");
+    assert.equal(filename.value,"uploaded.js");
     assert.equal(nodes.EMU_pasteboardScriptMode.value,"state");
-    assert.match(editor.value,/const initialState = "mountDisk"/);
-    assert.match(editor.value,/waitForBootMenu:/);
-    assert.match(editor.value,/verifyOutput:/);
-    assert.doesNotMatch(hostSource,/\bif\s*\(\s*worker\s*\)/);
+    assert.match(editor.value,/initialState=/);
+
+    assert.equal(nodes.EMU_pasteboardScriptCatalogButton.onclick(),true);
+    assert.equal(editor.hidden,true);
+    assert.equal(catalog.hidden,false);
+    assert.equal(nodes.EMU_pasteboardScriptRun.disabled,true);
+    assert.equal(catalogConfig.basepath,"scripts/Pasteboard");
+    assert.equal(catalogConfig.containerID,"EMU_pasteboardScriptCatalog");
+    assert.equal(catalogConfig.filter({type:"file",name:"hello.js"}),true);
+    assert.equal(catalogConfig.filter({type:"file",name:"hello.bin"}),false);
+    assert.equal(catalogConfig.filter({type:"dir",name:"subdir"}),true);
+    assert.equal(catalogConfig.onFile({path:"scripts/Other/evil.js"}),false);
+    assert.equal(catalogConfig.onFile({
+        path:"scripts/Pasteboard/catalog.js",name:"catalog.js",type:"file"
+    }),true);
+    assert.equal(http.length,1);
+    assert.match(http[0].url,/scripts\\/Pasteboard\\/catalog\\.js$/);
+    assert.equal(editor.hidden,false);
+    assert.equal(catalog.hidden,true);
+    assert.equal(nodes.EMU_pasteboardScriptRun.disabled,false);
+    assert.equal(filename.value,"catalog.js");
+    assert.equal(nodes.EMU_pasteboardScriptMode.value,"program");
+    assert.match(editor.value,/catalog loaded but not executed/);
+    assert.ok(trace.some(x=>x[0]==="catalog-open"));
+    assert.doesNotMatch(hostSource,/\\bif\\s*\\(\\s*worker\\s*\\)/);
 });
+
 
 test("Safari-style message-free stack still shows exception name and reason", async () => {
     const runner=makeRunner(
