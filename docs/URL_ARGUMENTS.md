@@ -32,10 +32,22 @@ The `slots` override mounts LIRON **instead of** the default Disk II controller.
 LIRON's existing auto-attach logic provisions HD20 at SmartPort **unit 1**. The
 image is loaded after the card and device mount but before CPU execution;
 the `A2P_RL` AutoStart ROM performs the usual card scan and does **not** need `boot=true`. A blank formatted HD20 volume may not contain the ProDOS boot files.
-Use `HD20_DIR` only for HD20 media; `D1_DIR` still targets Disk II. Failure
-to download, decompress, validate or mount the HD20 image is reported in
-the JavaScript console; the emulator remains usable (but the requested
-disk is not installed). When no `HD20_DIR` is supplied, startup is unchanged.
+Use `HD20_DIR` only for HD20 media; `D1_DIR` still targets Disk II. Failure to download, decompress, validate or mount a requested HD20 image now
+**halts the 6502 before its first instruction** and displays a visible error
+panel. Retry the load, or choose the local `.po`/`.po.gz` file with the
+browser file picker (works offline with `file://`). The **Continue without
+requested image** action explicitly permits starting with the default
+unformatted placeholder. Successful loading is verified against the actual
+LIRON SmartPort unit and refreshes the displayed media filename.
+
+A `file://` launch cannot generally fetch sibling files through browser
+JavaScript. For this case the loader first tries the published copy under
+`https://raw.githubusercontent.com/RetroAppleJS/RetroAppleJS.github.io/main/disks/`;
+this requires internet access and may differ from an edited local image.
+Use the failure panel's local file picker for offline use or for your own image.
+The loader handles both raw gzip data and a `.gz` response that the
+browser has already decompressed via HTTP `Content-Encoding`. When no
+`HD20_DIR` is supplied, startup is unchanged.
 
 **Complete, useful combinations**
 

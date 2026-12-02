@@ -572,29 +572,197 @@ function EMU_HD20_targetSlot(request)
 
 async function EMU_HD20_loadFromURL(request)
 {
-    // Never use arbitrary URLs supplied by the query string. Use the same
-    // deployment's disks/ directory (also works in branch previews).
-    var url="disks/"+request.filename.split("/").map(encodeURIComponent).join("/");
-    var slotN=EMU_HD20_targetSlot(request);
-    var response=await fetch(url);
+    // Resolve only within the repository's disks/ tree. A file:// launch
+    // cannot fetch sibling file:// assets in Chromium/Safari due to browser
+    // origin rules; use the corresponding published repository asset instead.
+    // HTTP(S) branch previews always use their own deployment, not main.
+    var diskPath="disks/"+request.filename.split("/").map(encodeURIComponent).join("/");
+    var localFile=typeof(document)!=="undefined" && document.location &&
+        document.location.protocol==="file:";
+    var url=localFile
+        ? "https://raw.githubusercontent.com/RetroAppleJS/RetroAppleJS.github.io/main/"+diskPath
+        : diskPath;
+    // Validate the target before initiating any network transfer.
+    EMU_HD20_targetSlot(request);
+
+    var response;
+    try { response=await fetch(url); }
+    catch(error)
+    {
+        throw new Error("Cannot fetch HD20 image "+url+
+            (localFile ? " (a file:// launch needs network access to the published repository)" : "")+
+            ": "+(error && error.message || error));
+    }
     if(!response.ok) throw new Error("HD20 image HTTP "+response.status+": "+url);
     var bytes=new Uint8Array(await response.arrayBuffer());
+
+    return EMU_HD20_mountBytes(bytes,request,url);
+}
+
+// Shared by URL fetches and user-selected local files. A file picker is
+// necessary for offline file:// launches: browsers disallow direct JS
+// reads of arbitrary sibling files without user consent.
+function EMU_HD20_mountBytes(bytes,request,source)
+{
+    var slotN=EMU_HD20_targetSlot(request);
     if(/\.gz$/i.test(request.filename))
     {
-        var inflater=new pako.Inflate();
-        inflater.push(bytes,true); // pako auto-detects gzip (RFC 1952).
-        if(inflater.err || !inflater.result)
-            throw new Error("HD20 gzip decompression failed: "+(inflater.msg || inflater.err));
-        bytes=inflater.result;
+        // Some static servers set Content-Encoding:gzip and fetch() already
+        // returns the 20 MiB decompressed entity body. Avoid inflating twice.
+        var gzipMagic=bytes.length>=2 && bytes[0]===0x1F && bytes[1]===0x8B;
+        if(bytes.length===20971520)
+            console.info("HD20 gzip was already decoded by the browser: "+source);
+        else if(gzipMagic)
+        {
+            if(typeof(pako)==="undefined" || typeof(pako.ungzip)!=="function")
+                throw new Error("HD20 gzip support is unavailable");
+            try { bytes=pako.ungzip(bytes); }
+            catch(err) { throw new Error("HD20 gzip decompression failed: "+(err.message || err)); }
+        }
+        else
+            throw new Error("HD20 .po.gz response is neither gzip nor a decoded 20 MiB image: "+source);
     }
+
     if(bytes.length!==20971520)
         throw new Error("HD20 image is "+bytes.length+" bytes; expected 20971520");
     var imageName=request.filename.replace(/\.gz$/i,"");
     if(EMU_mountDiskImage(bytes,slotN,"HD20",imageName,request.unit)!==true)
         throw new Error("HD20 image rejected by LIRON unit "+request.unit);
-    console.log("HD20 startup preload ready; slot "+(slotN-1)+
-        ", unit "+request.unit+": "+imageName);
+
+    // Check the *resident SmartPort device*, not just the download success.
+    // An unformatted placeholder would otherwise be mistaken for a mount.
+    var target=EMU_smartportDevice(slotN,request.unit,"HD20");
+    var state=target && typeof(target.getState)==="function" ? target.getState() : null;
+    var expectedName=imageName.split("/").pop();
+    if(!state || !state.mediaLoaded || state.mediaFilename!==expectedName)
+        throw new Error("HD20 mount verification failed for "+expectedName+
+            "; current device reports "+(state ? (state.mediaFilename || "UNFORMATTED-HD20.po") : "no device"));
+
+    // Match the refresh used for the interactive LIRON file picker, so the
+    // unit's label changes from UNFORMATTED-HD20.po immediately. UI failures
+    // must not turn a successfully mounted disk into a reported boot failure.
+    try
+    {
+        var io=apple2plus.hwObj().io, liron=io.SLOT2obj(slotN);
+        if(liron && typeof(liron.deviceToolSyncMediaControls)==="function")
+            liron.deviceToolSyncMediaControls(request.unit);
+        if(io && typeof(io.refreshDeviceToolboxes)==="function")
+            io.refreshDeviceToolboxes({
+                "id":"devices",
+                "default_slot":typeof(io.slot2ID)==="function" ? io.slot2ID(slotN) : undefined
+            });
+    }
+    catch(uiError) { console.warn("HD20 media mounted, but device controls could not refresh",uiError); }
+
+    console.log("HD20 startup preload verified; slot "+(slotN-1)+
+        ", unit "+request.unit+": "+expectedName+
+        " ("+source+")");
     return true;
+}
+
+/*
+ * A required HD20 image is not an optional cosmetic preference. Do not start
+ * the 6502 against the auto-attached unformatted placeholder on load failure.
+ * Keep the boot stopped and offer a retry or an explicit opt-in to continue.
+ */
+function EMU_HD20_preloadFailure(error,request,startCPU)
+{
+    var message="HD20 preload failed: "+(error && error.message || error);
+    console.error(message,error);
+
+    var previous=document.getElementById("EMU_hd20_preload_error");
+    if(previous) previous.remove();
+
+    var panel=document.createElement("section");
+    panel.id="EMU_hd20_preload_error";
+    panel.setAttribute("role","alert");
+    panel.style.cssText="position:fixed;top:20px;left:50%;transform:translateX(-50%);"+
+        "z-index:2500;box-sizing:border-box;width:min(600px,calc(100vw - 32px));"+
+        "padding:12px;background:#fff3e1;color:#282828;border:2px solid #bc6900;"+
+        "box-shadow:0 6px 24px rgba(0,0,0,.4);font:13px/1.5 Arial,sans-serif";
+
+    var heading=document.createElement("strong");
+    heading.textContent="LIRON HD20 — startup halted";
+    var detail=document.createElement("p");
+    detail.textContent=message;
+    var hint=document.createElement("p");
+    hint.textContent="The requested image is not mounted. The CPU has not started, "+
+        "so it will not boot the default UNFORMATTED-HD20.po unless you explicitly continue. "+
+        "Retry the download or select the local .po/.po.gz file.";
+    var actions=document.createElement("div");
+    actions.style.cssText="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap";
+    var retry=document.createElement("button");
+    retry.textContent="Retry HD20 load";
+    retry.type="button";
+    retry.disabled=!request;
+    retry.onclick=async function()
+    {
+        retry.disabled=true;
+        detail.textContent="Loading HD20 image...";
+        try
+        {
+            await EMU_HD20_loadFromURL(request);
+            panel.remove();
+            startCPU();
+        }
+        catch(err)
+        {
+            detail.textContent="HD20 preload failed: "+(err && err.message || err);
+            console.error(detail.textContent,err);
+            retry.disabled=false;
+        }
+    };
+    var skip=document.createElement("button");
+    skip.type="button";
+    skip.textContent="Continue without requested image";
+    skip.onclick=function()
+    {
+        panel.remove();
+        startCPU();
+    };
+    // Local file selection also works offline for file:// users.
+    var picker=document.createElement("input");
+    picker.type="file";
+    picker.accept=".po,.gz,.po.gz";
+    picker.setAttribute("aria-label","Choose local HD20 .po or .po.gz image");
+    picker.disabled=!request;
+    picker.onchange=async function()
+    {
+        var file=picker.files && picker.files[0];
+        if(!file || !request) return;
+        picker.disabled=true;
+        retry.disabled=true;
+        detail.textContent="Mounting local HD20 image "+file.name+"...";
+        try
+        {
+            var bytes=new Uint8Array(await file.arrayBuffer());
+            var selected={
+                filename:file.name,
+                slot:request.slot,
+                unit:request.unit
+            };
+            EMU_HD20_mountBytes(bytes,selected,"local file picker");
+            panel.remove();
+            startCPU();
+        }
+        catch(err)
+        {
+            detail.textContent="Local HD20 image failed: "+(err && err.message || err);
+            console.error(detail.textContent,err);
+            picker.disabled=false;
+            retry.disabled=false;
+            picker.value="";
+        }
+    };
+    actions.appendChild(retry);
+    actions.appendChild(picker);
+    actions.appendChild(skip);
+    panel.appendChild(heading);
+    panel.appendChild(detail);
+    panel.appendChild(hint);
+    panel.appendChild(actions);
+    document.body.appendChild(panel);
+    return panel;
 }
 
 /*
@@ -852,9 +1020,9 @@ function EMU_init()
 
     // A LIRON + HD20 startup must not execute the first 6502 instruction
     // until the compressed 20 MiB hard disk has been fetched and installed.
-    var hd20Startup=null;
+    var hd20Startup=null, hd20StartupError=null;
     try { hd20Startup=EMU_HD20_urlRequest(oCOM.URL.uri); }
-    catch(err) { console.error("HD20 startup URL rejected:",err); }
+    catch(err) { hd20StartupError=err; console.error("HD20 startup URL rejected:",err); }
 
     apple2plus.restart(); // mounts LIRON and its auto-attached HD20 unit 1
 
@@ -864,17 +1032,26 @@ function EMU_init()
         delete _o.D1_DIR_filename;
     }
 
-    if(hd20Startup)
+    if(hd20Startup || hd20StartupError)
     {
-        EMU_HD20_loadFromURL(hd20Startup).then(
-            function(){ appleIntervalHandle=EMU_systemSchedulerStart(); },
-            function(err)
+        var startAfterHD20=function()
+        {
+            appleIntervalHandle=EMU_systemSchedulerStart();
+        };
+        if(hd20StartupError)
+            // Even malformed HD20_DIR must not boot the unformatted placeholder.
+            Promise.resolve().then(function()
             {
-                console.error("HD20 startup image could not be preloaded:",err);
-                // Keep the emulator usable even when an image URL is invalid.
-                appleIntervalHandle=EMU_systemSchedulerStart();
-            }
-        );
+                EMU_HD20_preloadFailure(hd20StartupError,null,startAfterHD20);
+            });
+        else
+            EMU_HD20_loadFromURL(hd20Startup).then(
+                startAfterHD20,
+                function(err)
+                {
+                    EMU_HD20_preloadFailure(err,hd20Startup,startAfterHD20);
+                }
+            );
     }
     else appleIntervalHandle=EMU_systemSchedulerStart();
 

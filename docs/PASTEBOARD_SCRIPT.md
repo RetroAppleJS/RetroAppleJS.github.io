@@ -155,6 +155,15 @@ uncompressed `.po` path requires adding that file to the deployment.
 The volume's name is *BLANK*; an actual ProDOS boot requires a bootable
 image with the appropriate system files.
 
+On startup, the HD20 loader verifies that SmartPort unit 1 reports the
+requested media filename, then refreshes the LIRON device controls. If the
+fetch, gzip decoding, or mount fails, the emulator no longer silently boots
+`UNFORMATTED-HD20.po`: the CPU stays stopped and a visible panel offers
+**Retry**, **Choose local .po/.po.gz**, or **Continue without the image**.
+When run from a `file://` URL, automatic loading uses the public GitHub copy
+since browsers generally block sibling `file://` fetches. The local picker
+works offline and can mount a different local image.
+
 Store new Pasteboard examples under `scripts/Pasteboard/` rather than
 `docs/examples/`.
 
