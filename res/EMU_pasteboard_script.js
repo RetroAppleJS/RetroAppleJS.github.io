@@ -16,6 +16,10 @@
     var uriImportHandled = false;
     var editorMode = "state";
     var modeSources = {state:null,program:null};
+    var modeFilenames = {state:"Pasteboard_state.js",program:"Pasteboard_program.js"};
+    var sourceCatalog = null;
+    var catalogRequestId = 0;
+    var CATALOG_ID = "pasteboardSourceCat", CATALOG_ROOT = "scripts/Pasteboard";
     var DEFAULT_STATE_SCRIPT = [
         "// STATE MACHINE MODE — one handler per emulator processing frame",
         "// Every handler gets ctx.data: one persistent object per RUN.",
@@ -633,6 +637,10 @@
         if(stopButton) stopButton.disabled = !currentRun;
         var modeControl=el("EMU_pasteboardScriptMode");
         if(modeControl) modeControl.disabled=!!currentRun;
+        var uploadButton=el("EMU_pasteboardScriptUpload");
+        var catalogButton=el("EMU_pasteboardScriptCatalogButton");
+        if(uploadButton) uploadButton.disabled=!!currentRun;
+        if(catalogButton) catalogButton.disabled=!!currentRun;
         var pauseButton=el("EMU_pasteboardScriptPause");
         if(pauseButton) {
             var st=currentRun, enabled=!!(st && st.mode==="state");
@@ -1024,7 +1032,194 @@
     }
 
 
-    // Editor source is preserved independently for each execution mode.
+    // Editor source and filename are kept separately for each execution mode.
+    function sourceFilename(value)
+    {
+        var name=String(value || "").trim().split(/[\\/]/).pop()
+            .replace(/[\\/:*?"<>|\x00-\x1f]/g,"_").slice(0,128);
+        if(!name || name==="." || name==="..") name="Pasteboard_"+editorMode+".js";
+        if(!/\.(?:js|txt)$/i.test(name)) name+=".js";
+        return name;
+    }
+
+    function getSourceFilename()
+    {
+        var input=el("EMU_pasteboardScriptFileName");
+        var name=sourceFilename(input ? input.value : modeFilenames[editorMode]);
+        modeFilenames[editorMode]=name;
+        if(input) input.value=name;
+        return name;
+    }
+
+    function detectSourceMode(source)
+    {
+        return /\b(?:const|let|var)\s+initialState\s*=/.test(source) &&
+            /\b(?:const|let|var)\s+states\s*=/.test(source)
+            ? "state" : "program";
+    }
+
+    // Loading a local/catalog source never executes it.
+    function loadSourceText(name,source)
+    {
+        if(currentRun) { log("Stop the running script before replacing source.","warn");return false; }
+        var editor=el("EMU_pasteboardScriptEditor");
+        if(!editor)return false;
+        if(typeof(source)!=="string") throw new TypeError("Source must be text.");
+        var mode=detectSourceMode(source);
+        if(editorMode!==mode) setMode(mode);
+        editor.value=source;
+        modeSources[editorMode]=source;
+        modeFilenames[editorMode]=sourceFilename(name);
+        var filenameInput=el("EMU_pasteboardScriptFileName");
+        if(filenameInput) filenameInput.value=modeFilenames[editorMode];
+        if(sourceCatalog && el("EMU_pasteboardScriptCatalog")?.hidden===false)
+            g.oCOM.CATALOG.close(CATALOG_ID);
+        editor.focus();
+        log("Loaded "+modeFilenames[editorMode]+" in "+(mode==="state"?"State Machine":"Program")+" mode (not executed).","info");
+        return true;
+    }
+
+    async function uploadSource()
+    {
+        if(currentRun)return false;
+        var input=el("EMU_pasteboardScriptFileInput");
+        var file=input && input.files && input.files[0];
+        if(!file)return false;
+        try
+        {
+            if(!/\.(js|txt)$/i.test(file.name)) throw new Error("Choose a .js or .txt source file.");
+            if(file.size>1024*1024) throw new RangeError("Source file exceeds 1 MiB.");
+            var source=await file.text();
+            return loadSourceText(file.name,source);
+        }
+        catch(error)
+        {
+            log("Upload source failed: "+(error.message || error),"error");
+            return false;
+        }
+        finally { input.value=""; }
+    }
+
+    function downloadSource()
+    {
+        var editor=el("EMU_pasteboardScriptEditor");
+        if(!editor)return false;
+        try
+        {
+            if(!g.oCOM || typeof(g.oCOM.Download)!=="function")
+                throw new Error("Download API unavailable.");
+            var name=getSourceFilename();
+            g.oCOM.Download(name,new TextEncoder().encode(editor.value));
+            log("Downloaded source as "+name+".","info");
+            return true;
+        }
+        catch(error)
+        {
+            log("Download source failed: "+(error.message || error),"error");
+            return false;
+        }
+    }
+
+    function showCatalogView(show)
+    {
+        var editor=el("EMU_pasteboardScriptEditor");
+        var host=el("EMU_pasteboardScriptCatalog");
+        if(!editor || !host)return false;
+        editor.hidden=!!show;
+        host.hidden=!show;
+        var title=el("EMU_pasteboardScriptEditorTitle");
+        if(title)title.textContent=show ? "Source Code Catalog" : "JavaScript IDE";
+        var label=el("EMU_pasteboardScriptModeLabel");
+        if(label)label.hidden=!!show;
+        var button=el("EMU_pasteboardScriptCatalogButton");
+        if(button) {
+            button.textContent=show ? "Back to IDE" : "Source Code Catalog";
+            button.setAttribute("aria-pressed",String(!!show));
+        }
+        if(!show)editor.focus();
+        return true;
+    }
+
+    function onCatalogClose()
+    {
+        catalogRequestId++; // Ignore a pending file response after closing.
+        showCatalogView(false);
+    }
+
+    function selectCatalogSource(arg)
+    {
+        if(currentRun) return false;
+        var path=String(arg && arg.path || "");
+        if(!path.startsWith(CATALOG_ROOT+"/") || !/\.(js|txt)$/i.test(path) ||
+           path.split("/").some(function(part){return !part || part==="." || part==="..";}))
+        {
+            log("Source catalog rejected a file outside "+CATALOG_ROOT+".","error");
+            return false;
+        }
+        var name=path.split("/").pop();
+        var token=++catalogRequestId;
+        var url=g.oCOM.CATALOG.githubRawURL({
+            owner:"RetroAppleJS",repo:"RetroAppleJS.github.io",ref:"main",path:path
+        });
+        log("Loading source catalog file: "+path,"info");
+        g.oCOM.GetHTTP(url,"text",function()
+        {
+            if(token!==catalogRequestId)return;
+            if(this.status!==200)
+            {
+                log("Catalog file load failed: HTTP "+this.status+" ("+name+").","error");
+                return;
+            }
+            if(loadSourceText(name,String(this.responseText || this.response || "")))
+                log("Source catalog file selected: "+path,"info");
+        },null,function()
+        {
+            if(token===catalogRequestId)log("Catalog file load failed: network error ("+name+").","error");
+        });
+        return true;
+    }
+
+    function toggleSourceCatalog()
+    {
+        if(currentRun)return false;
+        if(!g.oCOM || !g.oCOM.CATALOG)
+        {
+            log("Shared Source Code Catalog is unavailable.","error");
+            return false;
+        }
+        var host=el("EMU_pasteboardScriptCatalog");
+        if(!host)return false;
+        if(host.hidden===false) return g.oCOM.CATALOG.close(CATALOG_ID);
+        if(!sourceCatalog)
+            sourceCatalog=g.oCOM.CATALOG.create({
+                id:CATALOG_ID,
+                containerID:"EMU_pasteboardScriptCatalog",
+                title:"PASTEBOARD SOURCE CODE CATALOG",
+                owner:"RetroAppleJS",
+                repo:"RetroAppleJS.github.io",
+                ref:"main",
+                basepath:CATALOG_ROOT,
+                path:CATALOG_ROOT,
+                fileIcon:"fa fa-file-code",
+                filter:function(entry)
+                {
+                    return entry.type==="dir" || (entry.type==="file" &&
+                        /\.(js|txt)$/i.test(entry.name || ""));
+                },
+                onFile:selectCatalogSource,
+                onClose:onCatalogClose,
+                onError:function(error)
+                {
+                    log("Source Code Catalog unavailable: "+
+                        (error.message || "HTTP "+error.status),"error");
+                }
+            });
+        showCatalogView(true);
+        var opened=sourceCatalog.open();
+        if(opened===false)showCatalogView(false);
+        return opened;
+    }
+
     function setMode(nextMode) {
         if(nextMode!=="state" && nextMode!=="program")
             throw new RangeError("Unsupported script execution mode.");
@@ -1035,6 +1230,8 @@
             return false;
         }
         if(editor) modeSources[editorMode]=editor.value;
+        var nameInput=el("EMU_pasteboardScriptFileName");
+        if(nameInput)modeFilenames[editorMode]=sourceFilename(nameInput.value);
         editorMode=nextMode;
         if(editor) {
             if(modeSources[nextMode]===null)
@@ -1043,6 +1240,7 @@
             editor.value=modeSources[nextMode];
         }
         if(selector) selector.value=nextMode;
+        if(nameInput)nameInput.value=modeFilenames[nextMode];
         return true;
     }
 
@@ -1262,20 +1460,24 @@
             '  </div>',
             '  <div class="DBG_testbenchGrid">',
             '    <div class="DBG_testbenchSection">',
-            '      <div class="DBG_testbenchSectionHeader"><span>JavaScript IDE</span>',
-            '        <label class="EMU_pasteboardScriptModeLabel" for="EMU_pasteboardScriptMode">Mode',
+            '      <div class="DBG_testbenchSectionHeader"><span id="EMU_pasteboardScriptEditorTitle">JavaScript IDE</span>',
+            '        <input id="EMU_pasteboardScriptFileName" aria-label="Source filename" spellcheck="false" value="Pasteboard_state.js" title="Source filename" type="text">',
+            '        <label id="EMU_pasteboardScriptModeLabel" class="EMU_pasteboardScriptModeLabel" for="EMU_pasteboardScriptMode">Mode',
             '          <select id="EMU_pasteboardScriptMode" aria-label="Script execution mode">',
             '            <option value="state">State Machine</option>',
             '            <option value="program">Program</option>',
             '          </select>',
             '        </label></div>',
             '      <textarea id="EMU_pasteboardScriptEditor" spellcheck="false" aria-label="Pasteboard JavaScript editor"></textarea>',
+            '      <div id="EMU_pasteboardScriptCatalog" class="EMU_pasteboardScriptCatalog" aria-label="Pasteboard source code catalog" hidden></div>',
             '      <div class="EMU_pasteboardScriptActions">',
             '        <button class="appbut" type="button" id="EMU_pasteboardScriptRun">▶ RUN</button>',
             '        <button class="appbut" type="button" id="EMU_pasteboardScriptPause" disabled aria-pressed="false">Ⅱ PAUSE</button>',
             '        <button class="appbut" type="button" id="EMU_pasteboardScriptStop" disabled>■ STOP</button>',
-            '        <button class="appbut" type="button" id="EMU_pasteboardScriptExample">Example</button>',
-            '        <button class="appbut" type="button" id="EMU_pasteboardScriptProDOS">ProDOS Demo</button>',
+            '        <input type="file" id="EMU_pasteboardScriptFileInput" accept=".js,.txt,text/javascript,text/plain" hidden>',
+            '        <button class="appbut" type="button" id="EMU_pasteboardScriptUpload" title="Upload source code from a local file">Upload source</button>',
+            '        <button class="appbut" type="button" id="EMU_pasteboardScriptDownload" title="Download the current JavaScript source">Download source</button>',
+            '        <button class="appbut" type="button" id="EMU_pasteboardScriptCatalogButton" aria-pressed="false" title="Browse scripts/Pasteboard">Source Code Catalog</button>',
             '        <button class="appbut" type="button" id="EMU_pasteboardScriptShareURI">Copy URI</button>',
             '      </div>',
             '    </div>',
@@ -1298,6 +1500,12 @@
         if(modeSources.state===null) modeSources.state=DEFAULT_STATE_SCRIPT;
         if(modeSources.program===null) modeSources.program=DEFAULT_SCRIPT;
         editor.value=modeSources[editorMode];
+        var filenameInput=el("EMU_pasteboardScriptFileName");
+        if(filenameInput)
+        {
+            filenameInput.value=modeFilenames[editorMode];
+            filenameInput.addEventListener("change",getSourceFilename);
+        }
         var selector=el("EMU_pasteboardScriptMode");
         if(selector) {
             selector.value=editorMode;
@@ -1317,19 +1525,12 @@
         el("EMU_pasteboardScriptPause").onclick = pauseOrResume;
         el("EMU_pasteboardScriptClear").onclick = clearConsole;
         el("EMU_pasteboardScriptCopy").onclick = copyConsole;
-        el("EMU_pasteboardScriptExample").onclick = function() {
-            if(currentRun) return;
-            editor.value=editorMode==="state" ? DEFAULT_STATE_SCRIPT : DEFAULT_SCRIPT;
-            modeSources[editorMode]=editor.value;
-            editor.focus();
+        el("EMU_pasteboardScriptUpload").onclick = function() {
+            if(!currentRun)el("EMU_pasteboardScriptFileInput").click();
         };
-        el("EMU_pasteboardScriptProDOS").onclick = function() {
-            if(currentRun) return;
-            setMode("state");
-            editor.value=PRODOS_STATE_SCRIPT;
-            modeSources.state=editor.value;
-            editor.focus();
-        };
+        el("EMU_pasteboardScriptFileInput").addEventListener("change",uploadSource);
+        el("EMU_pasteboardScriptDownload").onclick = downloadSource;
+        el("EMU_pasteboardScriptCatalogButton").onclick = toggleSourceCatalog;
         el("EMU_pasteboardScriptShareURI").onclick = shareURI;
         if(typeof g.TERMINAL === "function") {
             try {
