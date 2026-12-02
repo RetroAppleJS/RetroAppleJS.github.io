@@ -69,6 +69,7 @@ function setup()
         filename:"COM_MAIN.js"
     });
     const catalog=sandbox.CATALOG;
+    helper.CATALOG=catalog; // Same owning COM instance as the production browser.
     oCOM.CATALOG=catalog;
     return {catalog,inline,trace,html,hosts};
 }
