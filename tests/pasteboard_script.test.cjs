@@ -422,7 +422,7 @@ test("Pasteboard upload/download and catalog swap replace example buttons", asyn
         };
         Object.defineProperty(element,"innerHTML",{
             set(markup) {
-                const ids=/\\bid="(EMU_pasteboardScript[^"]+)"/g;
+                const ids=/\bid="(EMU_pasteboardScript[^"]+)"/g;
                 let match;
                 while((match=ids.exec(markup))!==null)
                     if(!nodes[match[1]]) {
@@ -512,7 +512,7 @@ test("Pasteboard upload/download and catalog swap replace example buttons", asyn
         path:"scripts/Pasteboard/catalog.js",name:"catalog.js",type:"file"
     }),true);
     assert.equal(http.length,1);
-    assert.match(http[0].url,/scripts\\/Pasteboard\\/catalog\\.js$/);
+    assert.match(http[0].url,/scripts\/Pasteboard\/catalog\.js$/);
     assert.equal(editor.hidden,false);
     assert.equal(catalog.hidden,true);
     assert.equal(nodes.EMU_pasteboardScriptRun.disabled,false);
@@ -520,7 +520,7 @@ test("Pasteboard upload/download and catalog swap replace example buttons", asyn
     assert.equal(nodes.EMU_pasteboardScriptMode.value,"program");
     assert.match(editor.value,/catalog loaded but not executed/);
     assert.ok(trace.some(x=>x[0]==="catalog-open"));
-    assert.doesNotMatch(hostSource,/\\bif\\s*\\(\\s*worker\\s*\\)/);
+    assert.doesNotMatch(hostSource,/\bif\s*\(\s*worker\s*\)/);
 });
 
 
