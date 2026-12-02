@@ -633,7 +633,8 @@
         if(node) node.textContent = value;
         var runButton = el("EMU_pasteboardScriptRun");
         var stopButton = el("EMU_pasteboardScriptStop");
-        if(runButton) runButton.disabled = !!currentRun;
+        if(runButton) runButton.disabled = !!currentRun ||
+            el("EMU_pasteboardScriptCatalog")?.hidden===false;
         if(stopButton) stopButton.disabled = !currentRun;
         var modeControl=el("EMU_pasteboardScriptMode");
         if(modeControl) modeControl.disabled=!!currentRun;
@@ -1127,6 +1128,8 @@
         if(!editor || !host)return false;
         editor.hidden=!!show;
         host.hidden=!show;
+        var runButton=el("EMU_pasteboardScriptRun");
+        if(runButton)runButton.disabled=!!show || !!currentRun;
         var title=el("EMU_pasteboardScriptEditorTitle");
         if(title)title.textContent=show ? "Source Code Catalog" : "JavaScript IDE";
         var label=el("EMU_pasteboardScriptModeLabel");
