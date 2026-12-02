@@ -129,12 +129,26 @@ can still block the browser. No extra CPU scheduler or Web Worker is added.
    the popup during a running demonstration. The same **Script** toolbar
    button can always reopen it while the macro runs. Hiding does not cancel
    the macro or pause the Apple II.
-6. **Example** restores the starter script; **Clear** clears only the script
-   console, not the pasteboard's main textarea.
+6. **Upload source** imports a local `.js` or `.txt` file into the editor;
+   **Download source** saves the current source (UTF-8) to a local file, using
+   the editable filename above the IDE.
+7. **Source Code Catalog** temporarily replaces the JavaScript IDE with the
+   shared GitHub directory navigator (as used in the Assembler). Its root is
+   `scripts/Pasteboard/` and it includes subdirectories and `.js`/`.txt`
+   files. Selecting a source returns to the IDE without running it. Use the
+   catalog's close control or **Back to IDE** to return without loading.
+8. **Clear** clears only the script console, not the pasteboard's main textarea.
 
-The current script text is retained when the popup is hidden and reopened,
-but is **not yet saved across page reloads**. Import/export and the example
-library are planned for a later phase.
+Source uploads and catalog selections infer **State Machine** mode when both
+`initialState` and `states` are declared; otherwise they select **Program**
+mode. Mode-specific editor text and filenames remain separate during a session.
+Source is never executed merely by importing it. Source replacement and catalog
+browsing are disabled during a running script. **Copy URI** is unchanged.
+
+The current source is retained when the popup is hidden and reopened, but is
+**not saved automatically across page reloads**. Use **Download source** to
+preserve edits. The catalog requires GitHub API access; under an offline
+`file://` launch, use **Upload source** instead.
 
 ### LIRON HD20 autoboot example
 
@@ -523,10 +537,12 @@ display.
 
 ## ProDOS 8 BASIC.SYSTEM demonstration
 
-Open PASTEBOARD SCRIPT, click **ProDOS Demo** (which automatically
-selects **State Machine**), then **RUN**. The same source is available as
-[`scripts/Pasteboard/PASTEBOARD_ProDOS8_Offline_Boot.js`](../scripts/Pasteboard/PASTEBOARD_ProDOS8_Offline_Boot.js)
-and can be shared through a compressed `?pscriptMode=state` URI. The demo:
+Open PASTEBOARD SCRIPT, click **Source Code Catalog**, select
+[`PASTEBOARD_ProDOS8_Offline_Boot.js`](../scripts/Pasteboard/PASTEBOARD_ProDOS8_Offline_Boot.js)
+from `scripts/Pasteboard/`, then click **RUN**. Loading the file selects
+**State Machine** mode automatically. Alternatively use **Upload source** for
+a downloaded copy, or share it through a compressed `?pscriptMode=state`
+URI. The demo:
 
 1. Hides the Script companion so the Apple II display is unobstructed.
 2. Mounts embedded \`disks/ProDOS 8.dsk\` in S6,D1 and cold-boots.

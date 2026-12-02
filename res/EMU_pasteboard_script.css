@@ -43,6 +43,57 @@
     background: rgba(255,255,255,.78);
     font: 9px/12px "DejaVu Sans Mono",Menlo,Consolas,"Courier New",monospace;
 }
+/* The shared CATALOG renders directly in place of the IDE textarea. */
+#EMU_pasteboardScriptEditor[hidden],
+#EMU_pasteboardScriptCatalog[hidden],
+#EMU_pasteboardScriptModeLabel[hidden],
+#EMU_pasteboardScriptFileInput[hidden] { display: none !important; }
+
+#EMU_pasteboardScriptFileName {
+    box-sizing: border-box;
+    min-width: 60px;
+    max-width: 125px;
+    width: 120px;
+    padding: 1px 3px;
+    font: 10px/17px Menlo,Consolas,monospace;
+    border: 1px solid #bbb;
+    color: #222;
+    background: #fff;
+}
+#EMU_pasteboardScriptCatalog {
+    box-sizing: border-box;
+    display: block;
+    height: 255px;
+    min-height: 235px;
+    width: 100%;
+    overflow: hidden;
+    background: rgba(255,255,255,.92);
+    border: 1px solid #bbb;
+    color: #222;
+    font: 11px/15px Arial,sans-serif;
+}
+#EMU_pasteboardScriptCatalog .com_popup_title {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 2px 6px;
+    border-bottom: 1px solid #aaa;
+}
+#EMU_pasteboardScriptCatalog .com_popup_body {
+    box-sizing: border-box;
+    height: calc(100% - 28px);
+    max-height: none;
+    overflow: auto;
+    padding: 4px 6px;
+    color: #222;
+}
+#EMU_pasteboardScriptCatalog [data-cat-action] { cursor: pointer; }
+#EMU_pasteboardScriptCatalog [data-cat-action]:hover {
+    background: rgba(60,125,190,.12);
+}
+#EMU_pasteboardScriptCatalog [data-cat-close] { cursor: pointer; }
+
 .EMU_pasteboardScriptActions {
     display: flex;
     align-items: center;
