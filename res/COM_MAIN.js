@@ -1966,6 +1966,7 @@ function prettyJsonAllman(value, indent) {
       cfg = Object.assign({
          id:"catalog"
         ,popupID:null
+        ,containerID:null // Optional inline host; default remains a popup.
         ,title:"CATALOG"
         ,owner:""
         ,repo:""
@@ -2112,8 +2113,17 @@ function prettyJsonAllman(value, indent) {
     {
       var inst = this.instances[id];
       if(!inst) return false;
-      this.ensurePopup(inst.cfg.popupID,inst.cfg.popupStyle);
-      oCOM.POPUP.on(inst.cfg.popupID);
+      if(inst.cfg.containerID)
+      {
+        var host=document.getElementById(inst.cfg.containerID);
+        if(!host) return false;
+        host.hidden=false;
+      }
+      else
+      {
+        this.ensurePopup(inst.cfg.popupID,inst.cfg.popupStyle);
+        oCOM.POPUP.on(inst.cfg.popupID);
+      }
       return this.render(id,arg);
     },
 
@@ -2121,7 +2131,13 @@ function prettyJsonAllman(value, indent) {
     {
       var inst = this.instances[id];
       if(!inst) return false;
-      oCOM.POPUP.off(inst.cfg.popupID);
+      if(inst.cfg.containerID)
+      {
+        var host=document.getElementById(inst.cfg.containerID);
+        if(host) host.hidden=true;
+      }
+      else oCOM.POPUP.off(inst.cfg.popupID);
+      if(typeof inst.cfg.onClose==="function") inst.cfg.onClose(inst);
       return true;
     },
 
@@ -2153,7 +2169,11 @@ function prettyJsonAllman(value, indent) {
       arg.path = arg.path || arg.basepath;
       inst.arg = Object.assign({},arg);
 
-      this.ensurePopup(inst.cfg.popupID,inst.cfg.popupStyle);
+      if(inst.cfg.containerID)
+      {
+        if(!document.getElementById(inst.cfg.containerID)) return false;
+      }
+      else this.ensurePopup(inst.cfg.popupID,inst.cfg.popupStyle);
       if(typeof inst.cfg.onNavigate == "function") inst.cfg.onNavigate(Object.assign({},arg),inst);
 
       var self = this;
@@ -2329,7 +2349,10 @@ function prettyJsonAllman(value, indent) {
         + ' style="text-align:center;flex:0 0 auto;">x</div>'
         + '</div>';
 
-      var popup = this.ensurePopup(cfg.popupID,cfg.popupStyle);
+      var popup = cfg.containerID
+        ? document.getElementById(cfg.containerID)
+        : this.ensurePopup(cfg.popupID,cfg.popupStyle);
+      if(!popup) return false;
       popup.innerHTML = oCOM.POPUP.title_body_html(
          title
         ,html
