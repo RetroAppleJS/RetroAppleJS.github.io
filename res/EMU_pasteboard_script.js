@@ -1237,7 +1237,7 @@
         var button = el("EMU_pasteboardScriptCatalogButton");
         if (button)
         {
-            button.textContent = show ? "Back to IDE" : "Source Code Catalog";
+            button.innerHTML = show ? "Back to IDE" : "<i class=\"fa fa-cat\"></i>";
             button.setAttribute("aria-pressed", String(!!show));
         }
         if (!show) editor.focus();
