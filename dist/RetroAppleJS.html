@@ -3242,6 +3242,11 @@ table { border-collapse: collapse; position: relative;}
     box-sizing: border-box;
     max-width: calc(100vw - 8px);
 }
+/* Give the Script window a little more breathing room at the right edge
+   without altering the shared STEP TRACE companion positioning. */
+@media (min-width: 1200px) {
+    .EMU_pasteboardScriptPopup { margin-left: -8px !important; }
+}
 .EMU_pasteboardScriptPopup[hidden] { display: none !important; }
 .EMU_pasteboardScriptPopup .DBG_testbenchBox {
     min-height: 540px;
