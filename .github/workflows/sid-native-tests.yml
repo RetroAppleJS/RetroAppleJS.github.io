@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'asm/AUDIO/**'
+      - 'tools/SID_Player_V2_3_DOS_verify.js'
       - 'tools/SID_Player_V2_3_verify.js'
       - 'tools/SID_Phase2A_build.js'
       - 'tools/SID_Phase2B1_build.js'
@@ -53,6 +54,8 @@ jobs:
           node-version: '22'
       - name: Assemble SID Player V2.3 and check ampersand command bounds
         run: node tools/SID_Player_V2_3_verify.js
+      - name: Verify native SID Player V2.3 DOS ampersand assembly
+        run: node tools/SID_Player_V2_3_DOS_verify.js
       - name: Run SID synthesizer, telemetry, and Phase 4A–4D.2a tests
         run: node --test tests/sid_card.test.js tests/sid_telemetry.test.js tests/sid_phase4a.test.js tests/sid_phase4b.test.js tests/sid_phase4b1.test.js tests/sid_phase4c0.test.js tests/sid_phase4c12.test.js tests/sid_phase4d0.test.js tests/sid_phase4d1.test.js tests/sid_phase4d2.test.js
       - name: Smoke-test independent Phase 4C ADSR discrepancy report
