@@ -1,15 +1,20 @@
 /* Animated GIF frame picker for ConvertHGR. No external dependencies. */
 (function (global) {
   'use strict';
-  let activeWindow = null, generation = 0;
+  let activePicker = null, generation = 0;
 
   function isGif(file) {
     return !!file && (/\.gif$/i.test(file.name || '') || /^image\/gif$/i.test(file.type || ''));
   }
   function close() {
     generation++;
-    if (activeWindow && !activeWindow.closed) activeWindow.close();
-    activeWindow = null;
+    if (!activePicker) return;
+    const { overlay, app, previousInert, previousFocus, previousOverflow } = activePicker;
+    activePicker = null;
+    overlay.remove();
+    if (app) app.inert = previousInert;
+    global.document.body.style.overflow = previousOverflow;
+    if (previousFocus && previousFocus.isConnected) previousFocus.focus();
   }
 
   function decodeLzw(data, minimumSize, expected) {
@@ -207,45 +212,69 @@
   async function pick(file, onSelect) {
     close();
     const token = generation;
-    // Open synchronously from the file-input/drop event, before await, to avoid popup blockers.
-    const popup = global.open('', 'ConvertHGRGifFramePicker', 'popup=yes,width=980,height=720,resizable=yes,scrollbars=yes');
-    if (!popup) throw new Error('Frame-picker window was blocked. Please allow pop-ups for this page.');
-    activeWindow = popup;
-    const doc = popup.document;
-    doc.title = 'ConvertHGR — GIF frame picker';
+    const gif = decodeGif(await file.arrayBuffer());
+    if (token !== generation) return true;
+    if (gif.frames.length === 1) return false;
+
+    const doc = global.document;
+    const overlay = create(doc, 'div', 'hgr-gif-overlay');
+    const panel = create(doc, 'div', 'hgr-gif-dialog');
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+    panel.setAttribute('aria-labelledby', 'hgr-gif-title');
+    panel.setAttribute('aria-describedby', 'hgr-gif-description');
     const style = create(doc, 'style');
-    style.textContent = '*,*::before,*::after{box-sizing:border-box}body{margin:0;padding:20px;background:#111418;color:#e7edf4;font:14px/1.45 system-ui,sans-serif}' +
-      'header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}h1{font-size:21px;margin:0}p{color:#aeb8c5}' +
-      'button{background:#1a1f25;color:inherit;border:1px solid #39424e;border-radius:8px;padding:8px;cursor:pointer}' +
-      'button:hover,button:focus-visible{border-color:#79d2ff;outline:1px solid #79d2ff}button:focus-visible{outline-offset:2px}' +
-      '.frames{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;margin:18px 0}' +
-      '.frame{display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:7px;min-height:145px}' +
-      '.frame canvas{max-width:100%;height:auto;image-rendering:pixelated;background:#000}.frame span{font-variant-numeric:tabular-nums}' +
-      '.frame small{color:#aeb8c5}';
-    doc.head.replaceChildren(style);
-    const header = create(doc, 'header');
-    header.append(create(doc, 'h1', '', 'Select an animated GIF frame'));
+    style.textContent =
+      '.hgr-gif-overlay{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:clamp(8px,2vw,24px);background:rgba(0,0,0,.68)}' +
+      '.hgr-gif-dialog{display:flex;flex-direction:column;min-width:0;width:min(980px,100%);height:min(720px,100%);background:var(--panel,#1a1f25);color:var(--text,#e7edf4);border:1px solid var(--border,#39424e);border-radius:10px;box-shadow:0 12px 48px #0009;overflow:hidden}' +
+      '.hgr-gif-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0;padding:14px 18px;border-bottom:1px solid var(--border,#39424e)}' +
+      '.hgr-gif-header h2{margin:0;font-size:18px}.hgr-gif-description{flex-shrink:0;margin:0;padding:12px 18px 0;color:var(--muted,#aeb8c5);overflow-wrap:anywhere}' +
+      '.hgr-gif-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));align-content:start;gap:12px;min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;padding:14px 18px 18px}' +
+      '.hgr-gif-frame{display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:7px;min-width:0;min-height:145px;padding:8px}' +
+      '.hgr-gif-frame canvas{display:block;max-width:100%;height:auto;image-rendering:pixelated;background:#000}.hgr-gif-frame span{font-variant-numeric:tabular-nums}' +
+      '.hgr-gif-frame small{color:var(--muted,#aeb8c5)}.hgr-gif-dialog button:focus-visible{outline:2px solid var(--accent,#79d2ff);outline-offset:2px}';
+    const header = create(doc, 'div', 'hgr-gif-header');
+    const heading = create(doc, 'h2', '', 'Select an animated GIF frame');
+    heading.id = 'hgr-gif-title';
+    header.append(heading);
     const cancel = create(doc, 'button', '', 'Cancel');
     cancel.type = 'button';
-    cancel.onclick = () => close();
+    cancel.onclick = close;
     header.append(cancel);
-    const subtitle = create(doc, 'p', '', file.name + ' — decoding frames…');
-    const gallery = create(doc, 'div', 'frames');
-    doc.body.replaceChildren(header, subtitle, gallery);
-    popup.focus();
+    const subtitle = create(doc, 'p', 'hgr-gif-description');
+    subtitle.id = 'hgr-gif-description';
+    const gallery = create(doc, 'div', 'hgr-gif-gallery');
+    panel.append(header, subtitle, gallery);
+    overlay.append(style, panel);
 
-    let gif;
-    try {
-      gif = decodeGif(await file.arrayBuffer());
-    } catch (error) {
-      if (token === generation && !popup.closed) subtitle.textContent = 'Unable to decode GIF: ' + error.message;
-      throw error;
-    }
-    if (token !== generation || popup.closed) return true;
-    if (gif.frames.length === 1) {
-      close();
-      return false; // Preserve ordinary still-image loading for single-frame GIFs.
-    }
+    const app = doc.querySelector('.app');
+    activePicker = {
+      overlay, app, previousInert: app ? app.inert : false,
+      previousFocus: doc.activeElement, previousOverflow: doc.body.style.overflow
+    };
+    doc.body.append(overlay);
+    if (app) app.inert = true;
+    doc.body.style.overflow = 'hidden';
+    overlay.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close();
+      } else if (event.key === 'Tab') {
+        const buttons = panel.querySelectorAll('button:not(:disabled)');
+        const first = buttons[0], last = buttons[buttons.length - 1];
+        if (event.shiftKey && doc.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && doc.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    });
+    overlay.addEventListener('click', event => {
+      if (event.target === overlay) close();
+    });
+    cancel.focus();
 
     subtitle.textContent = file.name + ' — ' + gif.frames.length + ' frames (' + gif.width + ' × ' + gif.height + '). Click one to convert it.';
     const full = doc.createElement('canvas');
@@ -254,11 +283,11 @@
     const pixels = fullContext.createImageData(gif.width, gif.height);
     const scale = Math.min(1, 188 / gif.width, 138 / gif.height);
     for (let index = 0; index < gif.frames.length; index++) {
-      if (token !== generation || popup.closed) return true;
+      if (token !== generation) return true;
       const frame = gif.frames[index];
       pixels.data.set(frame.rgba);
       fullContext.putImageData(pixels, 0, 0);
-      const item = create(doc, 'button', 'frame');
+      const item = create(doc, 'button', 'hgr-gif-frame');
       item.type = 'button';
       item.setAttribute('aria-label', 'Use frame ' + (index + 1) + ' of ' + gif.frames.length);
       const thumbnail = create(doc, 'canvas');
