@@ -1231,7 +1231,7 @@
         var runButton = el("EMU_pasteboardScriptRun");
         if (runButton) runButton.disabled = !!show || !!currentRun;
         var title = el("EMU_pasteboardScriptEditorTitle");
-        if (title) title.textContent = show ? "Source Code Catalog" : "JavaScript IDE";
+        if (title) title.textContent = show ? "Source Code Catalog" : "JAVASCRIPT";
         var label = el("EMU_pasteboardScriptModeLabel");
         if (label) label.hidden = !!show;
         var button = el("EMU_pasteboardScriptCatalogButton");
@@ -1593,7 +1593,7 @@
             '  </div>',
             '  <div class="DBG_testbenchGrid">',
             '    <div class="DBG_testbenchSection">',
-            '      <div class="DBG_testbenchSectionHeader"><span id="EMU_pasteboardScriptEditorTitle">JavaScript IDE</span>',
+            '      <div class="DBG_testbenchSectionHeader"><span id="EMU_pasteboardScriptEditorTitle">JAVASCRIPT</span>',
             '        <input id="EMU_pasteboardScriptFileName" aria-label="Source filename" spellcheck="false" value="Pasteboard_state.js" title="Source filename" type="text">',
             '        <label id="EMU_pasteboardScriptModeLabel" class="EMU_pasteboardScriptModeLabel" for="EMU_pasteboardScriptMode">Mode',
             '          <select id="EMU_pasteboardScriptMode" aria-label="Script execution mode">',
@@ -1617,8 +1617,8 @@
             '    <div class="DBG_testbenchSection">',
             '      <div class="DBG_testbenchSectionHeader"><span>CONSOLE</span>',
             '        <div class="DBG_testbenchConsoleHeaderRight">',
-            '          <button class="appbut" type="button" id="EMU_pasteboardScriptCopy"><i class="fa fa-trash-alt"></i> copy</button>',
-            '          <button class="appbut" type="button" id="EMU_pasteboardScriptClear"><i class="fa fa-trash-alt"></i> clear</button>',
+            '          <button class="appbut skinny" type="button" id="EMU_pasteboardScriptCopy"><i class="fa fa-trash-alt"></i> copy</button>',
+            '          <button class="appbut skinny" type="button" id="EMU_pasteboardScriptClear"><i class="fa fa-trash-alt"></i> clear</button>',
             '        </div>',
             '      </div>',
             '      <div class="DBG_testConsole" id="EMU_pasteboardScriptConsole"></div>',
