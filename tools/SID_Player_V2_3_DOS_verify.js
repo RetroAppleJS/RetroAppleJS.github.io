@@ -1,6 +1,6 @@
 'use strict';
 // Compiles the actual DOS-native ampersand player through ASM_core.js.
-// A 3,896-byte relocated player plus two 256-byte runtime shadow buffers
+// A 3,887-byte relocated player plus two 256-byte runtime shadow buffers
 // must make a contiguous DOS binary ending at $95FF, below ProntoDOS $9600.
 // This is a fixed right-aligned layout; changes in code length MUST fail CI
 // until the ORG and/or shadow allocation are adjusted explicitly.
@@ -14,12 +14,12 @@ const sourceText=fs.readFileSync(source,'utf8');
 const a=new context.ASM({dialect:'raJS'}).assemble(sourceText);
 if(a.errors.length)throw Error('Assembler errors:\n'+a.errors.map(e=>e.err||JSON.stringify(e)).join('\n'));
 if(!a.bytes.length)throw Error('No assembled bytes');
-const ORIGIN=0x84c8, PRONTODOS=0x9600;
+const ORIGIN=0x84d1, PRONTODOS=0x9600;
 let last=ORIGIN-1;
 for(const b of a.bytes){
  if(b.pc!==last+1)throw Error('Gap / overlap / out-of-order assembly at $'+b.pc.toString(16));
  if(b.pc<ORIGIN||b.pc>=PRONTODOS)
-  throw Error('Player byte outside permitted $84C8-$95FF: $'+b.pc.toString(16));
+  throw Error('Player byte outside permitted $84D1-$95FF: $'+b.pc.toString(16));
  last=b.pc;
 }
 if(last!==0x95ff || a.bytes.length!==(PRONTODOS-ORIGIN))
@@ -170,6 +170,38 @@ if(m[sy.ERRORCD]!==0 || m[sy.BG_REPLAY_READY]!==1 ||
    m[sy.ACTIVE]!==1 || m[0x1000]!==0x60 || m[sy.BG_SELECTED]!==0)
  throw Error('First &PLAY failed native PSID2 INSTALL; error '+m[sy.ERRORCD]);
 if(machine.getOutput()!==0)throw Error('Successful &PLAY emitted console output');
+
+// The timer IRQ is hardwired to slot 4. A different peripheral's
+// C0n0 register can coincidentally read $53, so an all-slot signature
+// scan must NOT reject the real SID card due to an earlier false match.
+// Execute the FIND_SID routine through the actual 6502 implementation.
+function checkSidSlot4Probe(slot1Value,slot4Value,expectedPresent) {
+ const mem=new Uint8Array(65536);
+ for(const byte of a.bytes)mem[byte.pc]=byte.val;
+ mem[0xc090]=slot1Value;
+ mem[0xc0c0]=slot4Value;
+ mem[0x01fe]=0xff;mem[0x01ff]=0x04; // RTS at $0500
+ let slot1Reads=0,slot4Reads=0;
+ const hw={read:adr=>{
+   if(adr===0xc090)slot1Reads++;
+   if(adr===0xc0c0)slot4Reads++;
+   return mem[adr];
+ },write:(adr,value)=>{mem[adr]=value;}};
+ const cpu=new context.Cpu6502(hw);
+ cpu.setState({pc:sy.FIND_SID,sp:0xfd,p:0x24});
+ let steps=0;
+ while(cpu.watch().pc!==0x0500 && steps++<2000)cpu.cycle();
+ const state=cpu.watch();
+ if(state.pc!==0x0500 || slot4Reads!==1 || slot1Reads!==0)
+  throw Error('FIND_SID must read only the dedicated SID slot4 register');
+ if(((state.p&1)===0)!==expectedPresent)
+  throw Error('FIND_SID reported wrong presence/absence for slot4');
+ if(expectedPresent && state.x!==0x40)
+  throw Error('FIND_SID did not return physical slot4 in X');
+}
+checkSidSlot4Probe(0x53,0x53,true); // earlier false signature cannot win
+checkSidSlot4Probe(0x53,0xff,false); // false positive alone cannot pass
+checkSidSlot4Probe(0xff,0x53,true); // normal configuration
 
 // Regression: &INFO must always re-enter the editable native hex prompts,
 // never silently return a cached metadata display after a previous &PLAY.
