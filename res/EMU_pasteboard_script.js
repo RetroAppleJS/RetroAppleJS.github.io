@@ -16,7 +16,6 @@
     var MAX_SCRIPT_BYTES = 65536, MAX_COMPRESSED_CHARS = 32768;
     var uriImportHandled = false;
     var editorFilename = "Pasteboard_state.js";
-    var lastStateName = "";
     var sourceCatalog = null;
     var catalogRequestId = 0;
     var CATALOG_ID = "pasteboardSourceCat", CATALOG_ROOT = "scripts/Pasteboard";
@@ -652,20 +651,10 @@
             }
         }
     }
-    function refreshStateIndicator()
-    {
-        var node = el("EMU_pasteboardScriptState");
-        if (!node) return;
-        var name = currentRun ? currentRun.stateName : lastStateName;
-        var display = name || "—";
-        if (node.textContent !== display) node.textContent = display;
-        node.title = name ? name : "No state executed";
-    }
     function setStatus(value)
     {
         var node = el("EMU_pasteboardScriptStatus");
         if (node) node.textContent = value;
-        refreshStateIndicator();
         var runButton = el("EMU_pasteboardScriptRun");
         var stopButton = el("EMU_pasteboardScriptStop");
         if (runButton) runButton.disabled = !!currentRun ||
@@ -703,7 +692,6 @@
         var state = currentRun;
         if (!state) return false;
         state.cancelled = true;
-        lastStateName = state.stateName || "";
         currentRun = null;
         // A failed state machine has no finally block. Restore host UI/CPU
         // changes on STOP *or* ERROR (including state timeouts), before
@@ -1224,8 +1212,6 @@
         if (runButton) runButton.disabled = !!show || !!currentRun;
         var title = el("EMU_pasteboardScriptEditorTitle");
         if (title) title.textContent = show ? "Source Code Catalog" : "JavaScript IDE";
-        var label = el("EMU_pasteboardScriptStateLabel");
-        if (label) label.hidden = !!show;
         var button = el("EMU_pasteboardScriptCatalogButton");
         if (button)
         {
@@ -1417,7 +1403,6 @@
                 state.stateEnteredAt = clockNow(state);
                 state.stateFrame = 0;
                 state.context.state = next;
-                refreshStateIndicator();
             }
         }).catch(function (error)
         {
@@ -1436,7 +1421,6 @@
         if (currentRun) return false;
         var editor = el("EMU_pasteboardScriptEditor");
         if (!editor || el("EMU_pasteboardScriptCatalog")?.hidden === false) return false;
-        lastStateName = "";
         var state = {
             id: ++generation, cancelled: false, waits: new Set(),
             pauseWaiters: new Set(), paused: false, pauseStartedAt: null, pausedTotalMs: 0,
@@ -1525,7 +1509,7 @@
             '    <div class="DBG_testbenchSection">',
             '      <div class="DBG_testbenchSectionHeader"><span id="EMU_pasteboardScriptEditorTitle">JavaScript IDE</span>',
             '        <input id="EMU_pasteboardScriptFileName" aria-label="Source filename" spellcheck="false" value="Pasteboard_state.js" title="Source filename" type="text">',
-            '        <span id="EMU_pasteboardScriptStateLabel" class="EMU_pasteboardScriptStateLabel">State: <output id="EMU_pasteboardScriptState" aria-label="Current or last script state" aria-live="polite">—</output></span></div>',
+            '      </div>',
             '      <textarea id="EMU_pasteboardScriptEditor" spellcheck="false" aria-label="Pasteboard JavaScript editor"></textarea>',
             '      <div id="EMU_pasteboardScriptCatalog" class="EMU_pasteboardScriptCatalog" aria-label="Pasteboard source code catalog" hidden></div>',
             '      <div class="EMU_pasteboardScriptActions">',
