@@ -1,6 +1,7 @@
 'use strict';
 // Compiles the actual DOS-native ampersand player through ASM_core.js.
-// The assembler must emit every byte from $8000 to end, including .RES padding.
+// The assembler must emit every byte from $8000 through the final state,
+// with no artificial padding; only the 256-byte BASIC line backup is reserved.
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
 const source=path.join(root,'asm/AUDIO/SID_PLAYER_V2_3_DOS_AMPERSAND.S');
@@ -20,30 +21,37 @@ for(const b of a.bytes){
 const sy=a.symtab;
 for(const [name,lo,hi] of [
  ['NATIVE_ENTRY',0x8000,0x8001],
- ['AMP_INSTALL',0x8800,0x9300],
- ['AMP_HANDLER',0x8800,0x9300],
- ['AMP_INFO',0x8800,0x9300],
- ['AMP_PLAY_FIRST',0x8800,0x9300],
- ['AMP_SAVED_LINE',0x8800,0x9200],
- ['PAD_TO_IRQ',0x8800,0x9400],
- ['IRQ_HANDLER',0x8800,0x9400],
- ['BG_STOP',0x8800,0x9400],
- ['BG_OLD_IRQ',0x8800,0x9400]
+ ['PAD_TO_CONTROLS',0x8000,0x9400],
+ ['BG_REPLAY',0x8000,0x9400],
+ ['AMP_INSTALL',0x8000,0x9400],
+ ['AMP_HANDLER',0x8000,0x9400],
+ ['AMP_INFO',0x8000,0x9400],
+ ['AMP_PLAY_FIRST',0x8000,0x9400],
+ ['AMP_SAVED_LINE',0x8000,0x9400],
+ ['PAD_TO_IRQ',0x8000,0x9400],
+ ['IRQ_HANDLER',0x8000,0x9400],
+ ['BG_STOP',0x8000,0x9400],
+ ['BG_OLD_IRQ',0x8000,0x9400]
 ]){
  const n=sy[name];
  if(!Number.isInteger(n)||n<lo||n>=hi)
   throw Error('Unsafe or missing '+name+': $'+n?.toString(16));
 }
 if(sy.AMP_SAVED_LINE+256>sy.IRQ_HANDLER)throw Error('Input backup overlaps IRQ');
-if(sy.BG_REPLAY!==0x8800)throw Error('Preserve the historical CALL $8800 entry');
+if(sy.BG_REPLAY!==sy.PAD_TO_CONTROLS)
+ throw Error('Replay routine must immediately follow parser, without padding');
+if(sy.BG_REPLAY<=sy.NATIVE_ENTRY || sy.BG_REPLAY>=sy.AMP_INSTALL)
+ throw Error('Replay routine must remain in the resident playback block');
+if(/\.RES\s+\$8800|\.RES\s+\$9300|\.RES\s+\$93E0/.test(sourceText))
+ throw Error('Obsolete fixed-address padding has returned');
 if(sy.PAD_TO_IRQ!==sy.IRQ_HANDLER)
  throw Error('Unexpected padding before packed IRQ');
 if(sy.BG_OLD_IRQ!==sy.PAD_TO_STATE)
  throw Error('Unexpected padding before packed state');
 if(sy.BG_OLD_IRQ<=sy.BG_STOP || sy.BG_STOP<=sy.IRQ_HANDLER)
  throw Error('Incorrect packed IRQ and state ordering');
-// The 16-bit binary must no longer extend to the former $93E0 state block.
-if(last>=0x9300)throw Error('Compact image unexpectedly reaches $9300');
+// The DOS binary must now fit entirely below the old $8800 replay entry.
+if(last>=0x8800)throw Error('Fully compact image unexpectedly reaches $8800');
 if(last+1>0x9400)throw Error('Packed image touches MUSICZP at $9400');
 if(!/DESC\s+EQU \$9400/.test(sourceText) ||
    !/SAVEZP\s+EQU \$9500/.test(sourceText))
@@ -162,6 +170,7 @@ console.log(JSON.stringify({
  backup:'$'+sy.AMP_SAVED_LINE.toString(16),
  reservedBackupBytes:256,
  install:'$'+sy.AMP_INSTALL.toString(16),
+ replay:'$'+sy.BG_REPLAY.toString(16),
  irq:'$'+sy.IRQ_HANDLER.toString(16),
  state:'$'+sy.BG_OLD_IRQ.toString(16),
  savedBytes:(0x93f6-last-1),
