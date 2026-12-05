@@ -1,7 +1,9 @@
 'use strict';
 // Compiles the actual DOS-native ampersand player through ASM_core.js.
-// The assembler must emit every byte from $8000 through the final state,
-// with no artificial padding; only the 256-byte BASIC line backup is reserved.
+// A 3,850-byte relocated player plus two 256-byte runtime shadow buffers
+// must make a contiguous DOS binary ending at $95FF, below ProntoDOS $9600.
+// This is a fixed right-aligned layout; changes in code length MUST fail CI
+// until the ORG and/or shadow allocation are adjusted explicitly.
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
 const source=path.join(root,'asm/AUDIO/SID_PLAYER_V2_3_DOS_AMPERSAND.S');
@@ -12,26 +14,33 @@ const sourceText=fs.readFileSync(source,'utf8');
 const a=new context.ASM({dialect:'raJS'}).assemble(sourceText);
 if(a.errors.length)throw Error('Assembler errors:\n'+a.errors.map(e=>e.err||JSON.stringify(e)).join('\n'));
 if(!a.bytes.length)throw Error('No assembled bytes');
-let last=0x7fff;
+const ORIGIN=0x84f6, PRONTODOS=0x9600;
+let last=ORIGIN-1;
 for(const b of a.bytes){
  if(b.pc!==last+1)throw Error('Gap / overlap / out-of-order assembly at $'+b.pc.toString(16));
- if(b.pc<0x8000||b.pc>=0x9400)throw Error('Out-of-bounds player byte $'+b.pc.toString(16));
+ if(b.pc<ORIGIN||b.pc>=PRONTODOS)
+  throw Error('Player byte outside permitted $84F6-$95FF: $'+b.pc.toString(16));
  last=b.pc;
 }
+if(last!==0x95ff || a.bytes.length!==(PRONTODOS-ORIGIN))
+ throw Error('Relocated image must end at $95FF (got $'+last.toString(16)+
+             ', '+a.bytes.length+' bytes)');
 const sy=a.symtab;
 for(const [name,lo,hi] of [
- ['NATIVE_ENTRY',0x8000,0x8001],
- ['PAD_TO_CONTROLS',0x8000,0x9400],
- ['BG_REPLAY',0x8000,0x9400],
- ['AMP_INSTALL',0x8000,0x9400],
- ['AMP_HANDLER',0x8000,0x9400],
- ['AMP_INFO',0x8000,0x9400],
- ['AMP_PLAY_FIRST',0x8000,0x9400],
- ['AMP_SAVED_LINE',0x8000,0x9400],
- ['PAD_TO_IRQ',0x8000,0x9400],
- ['IRQ_HANDLER',0x8000,0x9400],
- ['BG_STOP',0x8000,0x9400],
- ['BG_OLD_IRQ',0x8000,0x9400]
+ ['NATIVE_ENTRY',ORIGIN,ORIGIN+1],
+ ['PAD_TO_CONTROLS',ORIGIN,0x9400],
+ ['BG_REPLAY',ORIGIN,0x9400],
+ ['AMP_INSTALL',ORIGIN,0x9400],
+ ['AMP_HANDLER',ORIGIN,0x9400],
+ ['AMP_INFO',ORIGIN,0x9400],
+ ['AMP_PLAY_FIRST',ORIGIN,0x9400],
+ ['AMP_SAVED_LINE',ORIGIN,0x9400],
+ ['PAD_TO_IRQ',ORIGIN,0x9400],
+ ['IRQ_HANDLER',ORIGIN,0x9400],
+ ['BG_STOP',ORIGIN,0x9400],
+ ['BG_OLD_IRQ',ORIGIN,0x9400],
+ ['MUSIC_SHADOW_STORAGE',0x9400,0x9401],
+ ['APPLE_SHADOW_STORAGE',0x9500,0x9501]
 ]){
  const n=sy[name];
  if(!Number.isInteger(n)||n<lo||n>=hi)
@@ -50,15 +59,22 @@ if(sy.BG_OLD_IRQ!==sy.PAD_TO_STATE)
  throw Error('Unexpected padding before packed state');
 if(sy.BG_OLD_IRQ<=sy.BG_STOP || sy.BG_STOP<=sy.IRQ_HANDLER)
  throw Error('Incorrect packed IRQ and state ordering');
-// The packed binary should be shorter than the previous 4,036-byte
-// image; its relocated IRQ/state must still fit below the $9400 shadow.
-if(last>=0x8fc3)throw Error('Fully compact image was not reduced below 4,036 bytes');
-if(last+1>0x9400)throw Error('Packed image touches MUSICZP at $9400');
+// The executable/data bytes must end exactly at $93FF, followed by
+// zero-initialized memory for the C64/music and foreground ZP shadows.
+if(sy.MUSIC_SHADOW_STORAGE!==0x9400 ||
+   sy.APPLE_SHADOW_STORAGE!==0x9500 ||
+   sy.MUSIC_SHADOW_STORAGE!==sy.BG_SPEED_BYTE+1)
+ throw Error('Resident code must terminate at $93FF, followed by shadow buffers');
+if(sy.APPLE_SHADOW_STORAGE!==sy.MUSIC_SHADOW_STORAGE+256)
+ throw Error('Two zero-page shadows must be exactly 256 bytes each');
 if(!/DESC\s+EQU \$9400/.test(sourceText) ||
+   !/MUSICZP\s+EQU \$9400/.test(sourceText) ||
    !/SAVEZP\s+EQU \$9500/.test(sourceText))
- throw Error('Original ZP context addresses must remain unchanged');
-const byteAt=p=>a.bytes[p-0x8000]?.val;
-if(byteAt(0x8000)!==0x4c)throw Error('BRUN must JMP AMP_INSTALL');
+ throw Error('Native descriptor, music and foreground shadow pointers changed');
+const byteAt=p=>a.bytes[p-ORIGIN]?.val;
+for(let p=0x9400;p<PRONTODOS;p++)
+ if(byteAt(p)!==0)throw Error('Uninitialized ZP shadow byte at $'+p.toString(16));
+if(byteAt(ORIGIN)!==0x4c)throw Error('BRUN must JMP AMP_INSTALL');
 if(byteAt(sy.NATIVE_ENTRY+1)!==(sy.AMP_INSTALL&255) ||
    byteAt(sy.NATIVE_ENTRY+2)!==(sy.AMP_INSTALL>>8))
  throw Error('BRUN jump target wrong');
@@ -164,8 +180,10 @@ if(byteAt(sy.AMP_INFO)!==0x20 ||
    byteAt(sy.AMP_INFO+2)!==(sy.BG_STOP>>8))
  throw Error('&INFO did not begin with JSR BG_STOP');
 console.log(JSON.stringify({
- status:'pass',origin:'$8000',end:'$'+last.toString(16),
- length:a.bytes.length,hookEntry:'$'+sy.AMP_HANDLER.toString(16),
+ status:'pass',origin:'$'+ORIGIN.toString(16),end:'$'+last.toString(16),
+ length:a.bytes.length,executableBytes:sy.MUSIC_SHADOW_STORAGE-ORIGIN,
+ shadowBytes:PRONTODOS-sy.MUSIC_SHADOW_STORAGE,
+ hookEntry:'$'+sy.AMP_HANDLER.toString(16),
  firstInfo:'$'+sy.AMP_INFO.toString(16),
  firstPlay:'$'+sy.AMP_PLAY_FIRST.toString(16),
  backup:'$'+sy.AMP_SAVED_LINE.toString(16),
@@ -174,6 +192,6 @@ console.log(JSON.stringify({
  replay:'$'+sy.BG_REPLAY.toString(16),
  irq:'$'+sy.IRQ_HANDLER.toString(16),
  state:'$'+sy.BG_OLD_IRQ.toString(16),
- savedBytes:(0x93f6-last-1),
- reductionPercent:+((0x93f6-last-1)/0x13f6*100).toFixed(1)
+ freeBeforeOrigin:ORIGIN-0x8000,
+ prontoDOS:'$'+PRONTODOS.toString(16)
 },null,2));
