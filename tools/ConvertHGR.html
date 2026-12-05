@@ -18,6 +18,7 @@
 .cropRatio{font-variant-numeric:tabular-nums;color:var(--accent);font-weight:600}
 .cropControls .row{justify-content:space-between}
 
+#outputTabs{flex-wrap:wrap;align-items:center}
 .gifFrameNav{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
 .gifFrameNav[hidden]{display:none}
 .gifFrameNav button{min-width:30px;padding:4px 7px;font-size:16px;line-height:1.25}
@@ -100,7 +101,7 @@
 
     <section class="panel">
       <h2>Apple II HGR output</h2>
-      <div class="tabs"><button data-view="color" class="outputTab active">Colour</button><button data-view="green" class="outputTab">Green</button><button data-view="raw" class="outputTab">Raw Bits</button><span id="gifFrameNav" class="gifFrameNav" hidden><button id="gifPrevFrame" type="button" aria-label="Previous selected GIF frame" title="Previous selected GIF frame" disabled>←</button><button id="gifNextFrame" type="button" aria-label="Next selected GIF frame" title="Next selected GIF frame" disabled>→</button><span id="gifFramePosition" class="small" aria-live="polite"></span></span></div>
+      <div class="tabs" id="outputTabs"><button data-view="color" class="outputTab active">Colour</button><button data-view="green" class="outputTab">Green</button><button data-view="raw" class="outputTab">Raw Bits</button><span id="gifFrameNav" class="gifFrameNav" hidden><button id="gifPrevFrame" type="button" aria-label="Previous selected GIF frame" title="Previous selected GIF frame" disabled>←</button><button id="gifNextFrame" type="button" aria-label="Next selected GIF frame" title="Next selected GIF frame" disabled>→</button><span id="gifFramePosition" class="small" aria-live="polite"></span></span></div>
       <div class="canvasWrap"><canvas id="outputCanvas" width="280" height="192"></canvas></div>
       <dl class="inspector"><dt>X/Y</dt><dd id="ixy">—</dd><dt>Processed RGB</dt><dd id="irgb">—</dd><dt>Palette</dt><dd id="ipal">—</dd><dt>Byte</dt><dd id="ibyte">—</dd><dt>Phase</dt><dd id="iphase">—</dd><dt>HGR offset</dt><dd id="ioffset">—</dd></dl>
       <div class="row"><button id="savePng" disabled>Save PNG…</button><button id="saveHgr" disabled>Save HGR…</button><button id="saveSettings">Save Settings JSON…</button><button id="loadSettings">Load Settings JSON…</button><input id="settingsFileInput" type="file" accept=".json,application/json" hidden><span class="small">8,192-byte HGR page</span></div>
