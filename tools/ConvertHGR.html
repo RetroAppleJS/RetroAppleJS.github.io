@@ -7,6 +7,16 @@
 <style>
 :root{color-scheme:dark;--bg:#111418;--panel:#1a1f25;--panel2:#202731;--border:#39424e;--text:#e7edf4;--muted:#aeb8c5;--accent:#79d2ff;--warn:#f0c36a;--bad:#ff8080;--good:#86e49d}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button,input,select{font:inherit;color:inherit;background:#171c22;border:1px solid var(--border);border-radius:6px;padding:6px 8px}button{cursor:pointer}button:hover:not(:disabled){border-color:var(--accent)}button:disabled{opacity:.45;cursor:not-allowed}input[type=number]{width:76px}input[type=range]{padding:0}.app{max-width:1680px;margin:auto;padding:14px}.topbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.topbar h1{font-size:20px;margin:0 auto 0 0}.badge{border:1px solid var(--border);border-radius:999px;padding:4px 9px;color:var(--muted)}.grid{display:grid;grid-template-columns:340px minmax(340px,1fr) minmax(340px,1fr);gap:12px;align-items:start}.panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px}.panel h2,.panel h3{margin:0 0 10px}.controls{max-height:calc(100vh - 100px);overflow:auto}.group{border-top:1px solid var(--border);padding-top:10px;margin-top:10px}.group:first-child{border-top:0;padding-top:0;margin-top:0}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}.row label{min-width:122px;color:var(--muted)}.sliderRow input[type=range]{flex:1;min-width:130px}.valueReadout{min-width:48px;text-align:right;font-variant-numeric:tabular-nums;color:var(--text)}.small{font-size:12px;color:var(--muted)}.canvasWrap{background:#050607;border:1px solid var(--border);border-radius:8px;overflow:hidden;aspect-ratio:280/192}.canvasWrap canvas,.canvasWrap video{display:block;width:100%;height:100%}.canvasWrap canvas{image-rendering:pixelated}.canvasWrap video{object-fit:contain;background:#000}.canvasWrap [hidden]{display:none!important}.tabs{display:flex;gap:5px;margin-bottom:8px}.tabs button.active{border-color:var(--accent);background:#263443}.ditherGrid{display:grid;grid-template-columns:repeat(5,44px);grid-template-rows:repeat(3,40px);align-items:center;justify-content:start;gap:4px}.ditherGrid .pix{grid-column:2;grid-row:1;text-align:center;color:var(--muted)}.ditherGrid .D{grid-column:3;grid-row:1}.ditherGrid .E{grid-column:4;grid-row:1}.ditherGrid .A{grid-column:1;grid-row:2}.ditherGrid .B{grid-column:2;grid-row:2}.ditherGrid .C{grid-column:3;grid-row:2}.ditherGrid .F{grid-column:2;grid-row:3}.ditherGrid input{width:44px;padding:5px}.status{margin-top:10px;padding:8px;border-radius:6px;background:#151a20;color:var(--muted)}.status.dirty{color:var(--warn)}.status.error{color:var(--bad)}.status.good{color:var(--good)}.inspector{display:grid;grid-template-columns:auto 1fr;gap:5px 10px;margin-top:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}.inspector dt{color:var(--muted)}.inspector dd{margin:0}.footer{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}.tests table{width:100%;border-collapse:collapse;font-size:12px}.tests th,.tests td{padding:5px;border-bottom:1px solid var(--border);text-align:left}.pass{color:var(--good)}.fail{color:var(--bad)}.pending{color:var(--warn)}.credit{font-size:12px;color:var(--muted);margin-top:10px}progress{width:180px}@media(max-width:1100px){.grid{grid-template-columns:1fr 1fr}.controls{grid-column:1/-1;max-height:none}.footer{grid-template-columns:1fr}}@media(max-width:720px){.grid{grid-template-columns:1fr}.footer{grid-template-columns:1fr}}
+
+#dropZone{position:relative}
+#cropOverlay{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none}
+.cropControls{margin-top:12px;border-top:1px solid var(--border);padding-top:10px}
+.cropControls h3{margin:0 0 6px;font-size:14px}
+.cropFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 12px}
+.cropFields label{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--muted)}
+.cropFields input[type=number]{width:90px;max-width:65%;min-width:0}
+.cropRatio{font-variant-numeric:tabular-nums;color:var(--accent);font-weight:600}
+.cropControls .row{justify-content:space-between}
 </style>
 </head>
 <body>
@@ -68,8 +78,19 @@
     <section class="panel">
       <h2>Source / processed RGB</h2>
       <div class="tabs"><button id="sourceOriginalTab" class="active">Original</button><button id="sourceProcessedTab">Processed 280×192</button></div>
-      <div class="canvasWrap" id="dropZone"><video id="cameraVideo" autoplay playsinline muted hidden></video><canvas id="sourceCanvas" width="280" height="192"></canvas></div>
+      <div class="canvasWrap" id="dropZone"><video id="cameraVideo" autoplay playsinline muted hidden></video><canvas id="sourceCanvas" width="280" height="192"></canvas><canvas id="cropOverlay" width="280" height="192" aria-hidden="true" hidden></canvas></div>
       <div class="small" id="sourceInfo">Drop an image here or use Open Image…</div>
+      <div class="cropControls">
+        <h3>Source crop (pixels)</h3>
+        <div class="cropFields">
+          <label for="cropX">Origin X <input id="cropX" type="number" min="0" step="1" value="0" disabled></label>
+          <label for="cropY">Origin Y <input id="cropY" type="number" min="0" step="1" value="0" disabled></label>
+          <label for="cropWidth">Width <input id="cropWidth" type="number" min="1" step="1" disabled></label>
+          <label for="cropHeight">Height <input id="cropHeight" type="number" min="1" step="1" disabled></label>
+        </div>
+        <div class="row"><span class="small">Aspect ratio: <output id="cropRatio" class="cropRatio" aria-live="polite">—</output></span><button id="cropReset" disabled>Reset crop</button></div>
+        <div class="small">Draw a rectangle on the Original preview, or enter pixel coordinates. Aspect ratio is unrestricted.</div>
+      </div>
     </section>
 
     <section class="panel">
@@ -707,9 +728,9 @@ const $=id=>document.getElementById(id);
 const PALETTE=[[0,0,0],[20,245,60],[255,68,253],[255,255,255],[0,0,0],[255,106,60],[20,207,253],[255,255,255]];
 const PALNAME=['black','green','purple','white','black2','orange','blue','white2'];
 let settings={image:{greyscale:false,stretchHistogram:false,gamma:1.30,maxColorShift:1},scaling:{filter:'bilinear',fillMode:'default',horizontalNudge:0,verticalNudge:0,applePixelAspect:256/280},matching:{perceptual:false,lumaEmphasis:.80,perceptualR:.30,perceptualG:.52,perceptualB:.18},dither:{orderedMode:0,mapSize:2,orderedOffset:0,accumulateErrors:true,error:{A:1,B:2,C:2,D:2,E:1,F:1}}};
-let source={fileName:'',width:0,height:0,rgb:null,bitmap:null,objectUrl:null};
+let source={fileName:'',width:0,height:0,rgb:null,bitmap:null,objectUrl:null,crop:null};
 let result=null,requestId=0,currentRequest=0,dirty=true,sourceView='original',outputView='color',autoTimer=0,fileLoadVersion=0;
-const camera={active:false,stream:null,requestId:0,settingsRevision:0,requestRevision:0,lastCompletedAt:0,fpsSamples:[],canvas:document.createElement('canvas')};
+const camera={active:false,stream:null,requestId:0,settingsRevision:0,requestRevision:0,lastCompletedAt:0,fpsSamples:[],canvas:document.createElement('canvas'),crop:null,cropWidth:0,cropHeight:0};
 const workerSource=$('worker-source').textContent,workerUrl=URL.createObjectURL(new Blob([workerSource],{type:'text/javascript'})),worker=new Worker(workerUrl);
 
 /* CAMERA_PUMP_BEGIN */
@@ -746,6 +767,8 @@ function updateControlState(){
  let total=0;document.querySelectorAll('.errcoef').forEach(e=>total+=Number(e.value)||0);$('errorTotal').textContent=`Total distributed error: ${total} / 16 = ${Math.round(total/16*100)}%`;
 }
 function syncSettings(){
+ const cropState=currentCropSource();
+ settings.crop=cropState?{...cropState.crop}:null;
  settings.image.greyscale=$('greyscale').checked;settings.image.stretchHistogram=$('histogram').checked;settings.image.gamma=(Number($('gamma').value)||0)/100;settings.image.maxColorShift=Number($('colorShift').value)||0;
  settings.scaling.filter=$('filter').value;settings.scaling.fillMode=$('fillMode').value;
  settings.matching.perceptual=$('perceptual').checked;settings.matching.lumaEmphasis=(Number($('luma').value)||0)/100;settings.matching.perceptualR=(Number($('weightR').value)||0)/100;settings.matching.perceptualG=(Number($('weightG').value)||0)/100;settings.matching.perceptualB=(Number($('weightB').value)||0)/100;
@@ -756,6 +779,138 @@ function syncSettings(){
 function setErrorCoeffs(v){for(const k of 'ABCDEF'){const e=document.querySelector(`.errcoef[data-k="${k}"]`);e.value=v[k];}syncSettings();markDirty();}
 const presets={atkinson:{A:1,B:2,C:2,D:2,E:1,F:1},floyd:{A:3,B:5,C:1,D:7,E:0,F:0},pattern:{A:0,B:8,C:0,D:8,E:0,F:0},diag:{A:1,B:3,C:2,D:3,E:1,F:1},none:{A:0,B:0,C:0,D:0,E:0,F:0}};
 function applyModePreset(){const m=$('ditherMode').value;if(m==='order2'||m==='order4'){for(const [k,v] of Object.entries({A:1,B:2,C:2,D:2,E:0,F:0}))document.querySelector(`.errcoef[data-k="${k}"]`).value=v;}syncSettings();markDirty();}
+
+/* SOURCE_CROP_BEGIN */
+function normalizeSourceCrop(crop,w,h){
+ const integer=(value,fallback)=>Number.isFinite(value)?Math.round(value):fallback;
+ const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
+ const x=clamp(integer(crop?.x,0),0,w-1),y=clamp(integer(crop?.y,0),0,h-1);
+ return {x,y,width:clamp(integer(crop?.width,w-x),1,w-x),height:clamp(integer(crop?.height,h-y),1,h-y)};
+}
+function isFullSourceCrop(crop,w,h){return crop.x===0&&crop.y===0&&crop.width===w&&crop.height===h;}
+function sourceCropRatio(crop){
+ let a=crop.width,b=crop.height;
+ while(b){const remainder=a%b;a=b;b=remainder;}
+ return (crop.width/a)+':'+(crop.height/a)+' ('+(crop.width/crop.height).toFixed(3)+':1)';
+}
+function copySourceCropRGB(rgb,w,h,crop){
+ const c=normalizeSourceCrop(crop,w,h);
+ if(isFullSourceCrop(c,w,h))return rgb.slice();
+ const out=new Uint8Array(c.width*c.height*3),stride=c.width*3;
+ for(let row=0;row<c.height;row++){
+  const start=((c.y+row)*w+c.x)*3;
+  out.set(rgb.subarray(start,start+stride),row*stride);
+ }
+ return out;
+}
+function sourcePreviewGeometry(w,h,canvasW,canvasH){
+ const scale=Math.min(canvasW/w,canvasH/h);
+ return {scale,x:(canvasW-w*scale)/2,y:(canvasH-h*scale)/2,width:w*scale,height:h*scale};
+}
+function sourceCropFromPoints(a,b,w,h){
+ const x=Math.floor(Math.min(a.x,b.x)),y=Math.floor(Math.min(a.y,b.y));
+ return normalizeSourceCrop({x,y,width:Math.max(1,Math.ceil(Math.max(a.x,b.x))-x),height:Math.max(1,Math.ceil(Math.max(a.y,b.y))-y)},w,h);
+}
+/* SOURCE_CROP_END */
+const cropFields={cropX:'x',cropY:'y',cropWidth:'width',cropHeight:'height'};
+let cropDrag=null;
+function currentCropSource(){
+ if(camera.active){
+  const v=$('cameraVideo'),w=v.videoWidth|0,h=v.videoHeight|0;
+  if(!w||!h)return null;
+  if(camera.cropWidth!==w||camera.cropHeight!==h||!camera.crop){
+   const full=!camera.crop||isFullSourceCrop(camera.crop,camera.cropWidth,camera.cropHeight);
+   camera.crop=normalizeSourceCrop(full?null:camera.crop,w,h);
+   camera.cropWidth=w;camera.cropHeight=h;
+  }
+  return {owner:camera,w,h,crop:camera.crop};
+ }
+ return source.rgb?{owner:source,w:source.width,h:source.height,crop:source.crop}:null;
+}
+function refreshCropControls(){
+ const state=currentCropSource();
+ const max=state?{x:state.w-1,y:state.h-1,width:state.w-state.crop.x,height:state.h-state.crop.y}:null;
+ for(const [id,key] of Object.entries(cropFields)){
+  const input=$(id);
+  input.disabled=!state;
+  if(state){input.max=max[key];if(input.value!==String(state.crop[key]))input.value=state.crop[key];}
+  else {input.removeAttribute('max');input.value=key==='x'||key==='y'?0:'';}
+ }
+ $('cropReset').disabled=!state||isFullSourceCrop(state.crop,state.w,state.h);
+ $('cropRatio').textContent=state?sourceCropRatio(state.crop):'—';
+ drawCropOverlay();
+}
+function drawCropOverlay(){
+ const c=$('cropOverlay'),state=currentCropSource();
+ c.hidden=sourceView!=='original'||!state;
+ const ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);
+ if(c.hidden)return;
+ const {w,h,crop}=state,g=sourcePreviewGeometry(w,h,c.width,c.height);
+ const x=g.x+crop.x*g.scale,y=g.y+crop.y*g.scale,cw=crop.width*g.scale,ch=crop.height*g.scale;
+ if(!isFullSourceCrop(crop,w,h)){
+  ctx.fillStyle='rgba(0,0,0,.50)';
+  ctx.fillRect(g.x,g.y,g.width,y-g.y);
+  ctx.fillRect(g.x,y,x-g.x,ch);
+  ctx.fillRect(x+cw,y,Math.max(0,g.x+g.width-x-cw),ch);
+  ctx.fillRect(g.x,y+ch,g.width,Math.max(0,g.y+g.height-y-ch));
+ }
+ ctx.strokeStyle='#79d2ff';ctx.lineWidth=1;
+ ctx.strokeRect(Math.max(.5,x),Math.max(.5,y),Math.max(0,Math.min(c.width-1,cw)),Math.max(0,Math.min(c.height-1,ch)));
+}
+function applySourceCrop(crop){
+ const state=currentCropSource();if(!state)return;
+ const next=normalizeSourceCrop(crop,state.w,state.h);
+ const changed=Object.keys(next).some(key=>next[key]!==state.crop[key]);
+ state.owner.crop=next;
+ refreshCropControls();
+ if(!changed)return;
+ if(!camera.active){
+  clearTimeout(autoTimer);currentRequest=++requestId;$('progress').hidden=true;
+  result=null;drawOutput();drawSource();
+ }
+ markDirty('Crop changed — output is not current.');
+}
+function readCropField(id,commit){
+ const state=currentCropSource();if(!state)return;
+ const input=$(id),key=cropFields[id];
+ if(input.value===''||!Number.isFinite(input.valueAsNumber)){
+  if(commit)refreshCropControls();
+  return;
+ }
+ const value=input.valueAsNumber;
+ if(!commit&&(!Number.isInteger(value)||value<Number(input.min)||value>Number(input.max)))return;
+ applySourceCrop({...state.crop,[key]:value});
+}
+function cropPoint(event,allowOutside){
+ const state=currentCropSource(),c=$('cropOverlay');
+ if(!state||c.hidden)return null;
+ const bounds=c.getBoundingClientRect();
+ if(!bounds.width||!bounds.height)return null;
+ const g=sourcePreviewGeometry(state.w,state.h,c.width,c.height);
+ const x=((event.clientX-bounds.left)*c.width/bounds.width-g.x)/g.scale;
+ const y=((event.clientY-bounds.top)*c.height/bounds.height-g.y)/g.scale;
+ if(!allowOutside&&(x<0||y<0||x>=state.w||y>=state.h))return null;
+ return {x:Math.max(0,Math.min(state.w,x)),y:Math.max(0,Math.min(state.h,y))};
+}
+function beginCropDrag(event){
+ if(event.button!==0||cropDrag)return;
+ const point=cropPoint(event,false);if(!point)return;
+ event.preventDefault();
+ cropDrag={id:event.pointerId,point,clientX:event.clientX,clientY:event.clientY,moved:false};
+ $('cropOverlay').setPointerCapture(event.pointerId);
+}
+function moveCropDrag(event){
+ if(!cropDrag||cropDrag.id!==event.pointerId)return;
+ if(!cropDrag.moved&&Math.hypot(event.clientX-cropDrag.clientX,event.clientY-cropDrag.clientY)<3)return;
+ cropDrag.moved=true;
+ const state=currentCropSource(),point=cropPoint(event,true);
+ if(state&&point)applySourceCrop(sourceCropFromPoints(cropDrag.point,point,state.w,state.h));
+}
+function endCropDrag(event){
+ if(!cropDrag||cropDrag.id!==event.pointerId)return;
+ if(event.type==='pointerup')moveCropDrag(event);
+ cropDrag=null;
+}
 
 function setSourceTab(view){
  sourceView=view;
@@ -775,9 +930,9 @@ function installImageSource(fileName,w,h,rgb,bitmap,objectUrl,infoText){
  clearTimeout(autoTimer);
  currentRequest=++requestId; // Ignore results of conversions from a previous image.
  $('progress').hidden=true;
- source={fileName,width:w,height:h,rgb,bitmap,objectUrl};
+ source={fileName,width:w,height:h,rgb,bitmap,objectUrl,crop:normalizeSourceCrop(null,w,h)};
  result=null;setSourceTab('original');drawOutput();
- $('sourceInfo').textContent=infoText;drawSource();
+ $('sourceInfo').textContent=infoText;refreshCropControls();drawSource();
  markDirty('Image loaded — press Convert / Reload.');
  $('convertBtn').disabled=false;
 }
@@ -823,6 +978,7 @@ function drawSource(){
  const c=$('sourceCanvas'),v=$('cameraVideo'),showVideo=camera.active&&sourceView==='original';
  v.hidden=!showVideo;c.hidden=showVideo;
  v.style.display=showVideo?'block':'none';c.style.display=showVideo?'none':'block';
+ drawCropOverlay();
  if(showVideo)return;
  const x=c.getContext('2d');x.imageSmoothingEnabled=true;x.fillStyle='#000';x.fillRect(0,0,280,192);
  if(sourceView==='original'&&source.rgb&&source.width&&source.height){drawSourceRgbPreview(c,source.rgb,source.width,source.height);}
@@ -834,8 +990,8 @@ function drawSourceRgbPreview(canvas,rgb,w,h){
  for(let i=0,p=0;i<rgb.length;i+=3,p+=4){im.data[p]=rgb[i];im.data[p+1]=rgb[i+1];im.data[p+2]=rgb[i+2];im.data[p+3]=255;}
  t.putImageData(im,0,0);
  const x=canvas.getContext('2d');x.imageSmoothingEnabled=true;
- const scale=Math.min(canvas.width/w,canvas.height/h),dw=w*scale,dh=h*scale;
- x.drawImage(tmp,(canvas.width-dw)/2,(canvas.height-dh)/2,dw,dh);
+ const g=sourcePreviewGeometry(w,h,canvas.width,canvas.height);
+ x.drawImage(tmp,g.x,g.y,g.width,g.height);
 }
 function drawRGB(rgb,canvas){const ctx=canvas.getContext('2d'),im=ctx.createImageData(280,192);for(let i=0,p=0;i<rgb.length;i+=3,p+=4){im.data[p]=rgb[i];im.data[p+1]=rgb[i+1];im.data[p+2]=rgb[i+2];im.data[p+3]=255;}ctx.putImageData(im,0,0);}
 function drawOutput(){const c=$('outputCanvas'),ctx=c.getContext('2d');ctx.fillStyle='#000';ctx.fillRect(0,0,280,192);if(!result)return;const im=ctx.createImageData(280,192);for(let y=0;y<192;y++)for(let x=0;x<280;x++){const p=y*280+x,o=p*4;let r=0,g=0,b=0;if(outputView==='color'){[r,g,b]=PALETTE[result.paletteImage[p]];}else{const byte=result.linearHgr[y*40+Math.floor(x/7)],on=(byte>>(x%7))&1;if(outputView==='green'){g=on?255:0;}else{r=g=b=on?255:0;}}im.data[o]=r;im.data[o+1]=g;im.data[o+2]=b;im.data[o+3]=255;}ctx.putImageData(im,0,0);}
@@ -847,12 +1003,12 @@ async function startCamera(){
  try{
   const stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});
   camera.stream=stream;const v=$('cameraVideo');v.srcObject=stream;await v.play();
-  camera.active=true;camera.settingsRevision++;camera.lastCompletedAt=0;camera.fpsSamples.length=0;$('cameraFps').textContent='HGR FPS: —';
+  camera.active=true;camera.crop=null;camera.cropWidth=0;camera.cropHeight=0;camera.settingsRevision++;camera.lastCompletedAt=0;camera.fpsSamples.length=0;$('cameraFps').textContent='HGR FPS: —';
   currentRequest=++requestId;
   $('cameraStartBtn').disabled=true;$('cameraStopBtn').disabled=false;$('convertBtn').disabled=true;
   setSourceTab('original');
   $('sourceInfo').textContent=`Camera — ${v.videoWidth||'?'} × ${v.videoHeight||'?'} — live HGR`;
-  drawSource();if($('autoConvert').checked)cameraPump.start();else{$('status').className='status';$('status').textContent='Camera active — Auto-convert is off.';}
+  refreshCropControls();drawSource();if($('autoConvert').checked)cameraPump.start();else{$('status').className='status';$('status').textContent='Camera active — Auto-convert is off.';}
  }catch(e){camera.stream?.getTracks().forEach(t=>t.stop());camera.stream=null;$('cameraStartBtn').disabled=false;$('cameraStopBtn').disabled=true;errStatus(`Unable to start camera: ${e.message}. Camera access generally requires HTTPS or localhost.`);}
 }
 function stopCamera(){
@@ -863,15 +1019,18 @@ function stopCamera(){
  currentRequest=++requestId;
  $('cameraStartBtn').disabled=!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);$('cameraStopBtn').disabled=true;$('convertBtn').disabled=!source.rgb;
  if(source.rgb)$('sourceInfo').textContent=`${source.fileName} — ${source.width} × ${source.height}`;else $('sourceInfo').textContent='Drop an image here or use Open Image…';
- drawSource();
+ refreshCropControls();drawSource();
 }
 function captureCameraFrameAndConvert(){
  if(!camera.active)return false;
  const v=$('cameraVideo'),w=v.videoWidth|0,h=v.videoHeight|0;if(v.readyState<2||w<1||h<1)return false;
- const c=camera.canvas;c.width=w;c.height=h;const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(v,0,0,w,h);const rgba=ctx.getImageData(0,0,w,h).data,rgb=new Uint8Array(w*h*3);
+ const state=currentCropSource(),crop=state.crop,cw=crop.width,ch=crop.height;
+ const c=camera.canvas;if(c.width!==cw)c.width=cw;if(c.height!==ch)c.height=ch;
+ const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(v,crop.x,crop.y,cw,ch,0,0,cw,ch);
+ const rgba=ctx.getImageData(0,0,cw,ch).data,rgb=new Uint8Array(cw*ch*3);
  for(let s=0,t=0;s<rgba.length;s+=4){rgb[t++]=rgba[s];rgb[t++]=rgba[s+1];rgb[t++]=rgba[s+2];}
  syncSettings();const id=++requestId;currentRequest=id;camera.requestId=id;camera.requestRevision=camera.settingsRevision;
- worker.postMessage({type:'convert',requestId:id,source:{width:w,height:h,rgbBuffer:rgb.buffer},settings:JSON.parse(JSON.stringify(settings)),backend:$('conversionBackend').value,randomSeed:(Date.now()/1000)>>>0},[rgb.buffer]);
+ worker.postMessage({type:'convert',requestId:id,source:{width:cw,height:ch,rgbBuffer:rgb.buffer},settings:JSON.parse(JSON.stringify(settings)),backend:$('conversionBackend').value,randomSeed:(Date.now()/1000)>>>0},[rgb.buffer]);
  return true;
 }
 function recordCameraCompletion(){
@@ -879,7 +1038,7 @@ function recordCameraCompletion(){
 }
 function exportBaseName(){return camera.active?'camera':(source.fileName.replace(/\.[^.]+$/,'')||'image');}
 
-function convertNow(){if(!source.rgb)return;syncSettings();const id=++requestId;currentRequest=id;$('progress').hidden=false;$('progress').value=0;$('convertBtn').disabled=true;$('status').className='status';$('status').textContent='Converting…';const copy=source.rgb.slice();worker.postMessage({type:'convert',requestId:id,source:{width:source.width,height:source.height,rgbBuffer:copy.buffer},settings:JSON.parse(JSON.stringify(settings)),backend:$('conversionBackend').value,randomSeed:(Date.now()/1000)>>>0},[copy.buffer]);}
+function convertNow(){if(!source.rgb)return;syncSettings();const id=++requestId;currentRequest=id;$('progress').hidden=false;$('progress').value=0;$('convertBtn').disabled=true;$('status').className='status';$('status').textContent='Converting…';const crop=source.crop,copy=copySourceCropRGB(source.rgb,source.width,source.height,crop);worker.postMessage({type:'convert',requestId:id,source:{width:crop.width,height:crop.height,rgbBuffer:copy.buffer},settings:JSON.parse(JSON.stringify(settings)),backend:$('conversionBackend').value,randomSeed:(Date.now()/1000)>>>0},[copy.buffer]);}
 function backendDescription(metadata){
  const requested=metadata.backendRequested||'auto',used=metadata.backendUsed||'javascript',fallback=metadata.backendFallbackReason||'';
  let text=`Backend: ${used==='wasm'?'WASM':'JavaScript'}`;
@@ -900,6 +1059,16 @@ function runTests(groups){$('testBody').innerHTML='';$('testSummary').className=
 
 $('openBtn').onclick=()=>{if(camera.active)stopCamera();$('fileInput').value='';$('fileInput').click();};$('cameraStartBtn').onclick=startCamera;$('cameraStopBtn').onclick=stopCamera;$('fileInput').onchange=e=>e.target.files[0]&&loadFile(e.target.files[0]);$('convertBtn').onclick=convertNow;$('saveHgr').onclick=saveHgr;$('savePng').onclick=savePng;$('saveSettings').onclick=saveSettings;
 $('dropZone').ondragover=e=>{e.preventDefault();};$('dropZone').ondrop=e=>{e.preventDefault();if(e.dataTransfer.files[0])loadFile(e.dataTransfer.files[0]);};
+for(const id of Object.keys(cropFields)){
+ $(id).addEventListener('input',()=>readCropField(id,false));
+ $(id).addEventListener('change',()=>readCropField(id,true));
+}
+$('cropReset').onclick=()=>applySourceCrop(null);
+const cropOverlay=$('cropOverlay');
+cropOverlay.addEventListener('pointerdown',beginCropDrag);
+cropOverlay.addEventListener('pointermove',moveCropDrag);
+for(const type of ['pointerup','pointercancel','lostpointercapture'])cropOverlay.addEventListener(type,endCropDrag);
+$('cameraVideo').addEventListener('resize',()=>{if(camera.active){refreshCropControls();camera.settingsRevision++;}});
 $('sourceOriginalTab').onclick=()=>{setSourceTab('original');drawSource();};$('sourceProcessedTab').onclick=()=>{setSourceTab('processed');drawSource();};
 document.querySelectorAll('.outputTab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.outputTab').forEach(x=>x.classList.remove('active'));b.classList.add('active');outputView=b.dataset.view;drawOutput();});$('outputCanvas').onpointermove=inspect;
 document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>setErrorCoeffs(presets[b.dataset.preset]));$('ditherMode').onchange=applyModePreset;$('weightDefault').onclick=()=>{$('weightR').value=30;$('weightG').value=52;$('weightB').value=18;syncSettings();markDirty();};
