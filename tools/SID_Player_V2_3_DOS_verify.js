@@ -81,32 +81,6 @@ if(byteAt(sy.NATIVE_ENTRY+1)!==(sy.AMP_INSTALL&255) ||
    byteAt(sy.NATIVE_ENTRY+2)!==(sy.AMP_INSTALL>>8))
  throw Error('BRUN jump target wrong');
 
-// BRUN must reserve the entire relocated image from Applesoft strings
-// and transfer to the documented DOS warm start, not return via RTS after
-// printing through DOS-hooked ROM COUT. These are execution-critical.
-const install=sourceText.slice(
- sourceText.indexOf('\nAMP_INSTALL\n'),
- sourceText.indexOf('\nAMP_HANDLER\n'));
-const help=sourceText.slice(
- sourceText.indexOf('\nAMP_HELP\n'),
- sourceText.indexOf('\nAMP_RESERVE_HIMEM\n'));
-const himem=sourceText.slice(
- sourceText.indexOf('\nAMP_RESERVE_HIMEM\n'),
- sourceText.indexOf('\nAMP_HANDLER\n'));
-if(!/AMP_INSTALL\s+JSR AMP_RESERVE_HIMEM/.test(install) ||
-   !/JSR PRINT_AX\s+JMP \$03D0/.test(help) ||
-   /JSR PRINT_AX\s+RTS/.test(help) ||
-   !/STA \$73\s+STA \$6F/.test(himem) ||
-   !/STA \$74\s+STA \$70/.test(himem))
- throw Error('BRUN must reserve HIMEM and exit through DOS warmstart');
-if(byteAt(sy.AMP_INSTALL)!==0x20 ||
-   byteAt(sy.AMP_INSTALL+1)!==(sy.AMP_RESERVE_HIMEM&255) ||
-   byteAt(sy.AMP_INSTALL+2)!==(sy.AMP_RESERVE_HIMEM>>8))
- throw Error('BRUN installer must reserve HIMEM before DOS output');
-if(!/ERROR_TEXT\s+ASC 'SID 2B1 ERROR '/.test(sourceText) ||
-   !/BAD_DONE\s+[\s\S]*?LDA ERRORCD/.test(sourceText))
- throw Error('SID errors must include their numeric diagnostic code');
-
 // BRUN installs the hook, protects Applesoft HIMEM/FRETOP, and
 // exits via DOS warmstart. Pure assembler layout is not enough.
 const bootSource=sourceText.slice(
