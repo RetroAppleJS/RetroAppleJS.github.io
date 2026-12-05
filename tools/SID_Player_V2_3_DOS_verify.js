@@ -25,16 +25,29 @@ for(const [name,lo,hi] of [
  ['AMP_INFO',0x8800,0x9300],
  ['AMP_PLAY_FIRST',0x8800,0x9300],
  ['AMP_SAVED_LINE',0x8800,0x9200],
- ['PAD_TO_IRQ',0x8800,0x9301],
- ['IRQ_HANDLER',0x9300,0x9301],
- ['BG_STOP',0x9300,0x93e0],
- ['BG_OLD_IRQ',0x93e0,0x9400]
+ ['PAD_TO_IRQ',0x8800,0x9400],
+ ['IRQ_HANDLER',0x8800,0x9400],
+ ['BG_STOP',0x8800,0x9400],
+ ['BG_OLD_IRQ',0x8800,0x9400]
 ]){
  const n=sy[name];
  if(!Number.isInteger(n)||n<lo||n>=hi)
   throw Error('Unsafe or missing '+name+': $'+n?.toString(16));
 }
-if(sy.AMP_SAVED_LINE+256>0x9300)throw Error('Input backup overlaps IRQ');
+if(sy.AMP_SAVED_LINE+256>sy.IRQ_HANDLER)throw Error('Input backup overlaps IRQ');
+if(sy.BG_REPLAY!==0x8800)throw Error('Preserve the historical CALL $8800 entry');
+if(sy.PAD_TO_IRQ!==sy.IRQ_HANDLER)
+ throw Error('Unexpected padding before packed IRQ');
+if(sy.BG_OLD_IRQ!==sy.PAD_TO_STATE)
+ throw Error('Unexpected padding before packed state');
+if(sy.BG_OLD_IRQ<=sy.BG_STOP || sy.BG_STOP<=sy.IRQ_HANDLER)
+ throw Error('Incorrect packed IRQ and state ordering');
+// The 16-bit binary must no longer extend to the former $93E0 state block.
+if(last>=0x9300)throw Error('Compact image unexpectedly reaches $9300');
+if(last+1>0x9400)throw Error('Packed image touches MUSICZP at $9400');
+if(!/DESC\s+EQU \$9400/.test(sourceText) ||
+   !/SAVEZP\s+EQU \$9500/.test(sourceText))
+ throw Error('Original ZP context addresses must remain unchanged');
 const byteAt=p=>a.bytes[p-0x8000]?.val;
 if(byteAt(0x8000)!==0x4c)throw Error('BRUN must JMP AMP_INSTALL');
 if(byteAt(sy.NATIVE_ENTRY+1)!==(sy.AMP_INSTALL&255) ||
@@ -149,5 +162,8 @@ console.log(JSON.stringify({
  backup:'$'+sy.AMP_SAVED_LINE.toString(16),
  reservedBackupBytes:256,
  install:'$'+sy.AMP_INSTALL.toString(16),
- irq:'$'+sy.IRQ_HANDLER.toString(16)
+ irq:'$'+sy.IRQ_HANDLER.toString(16),
+ state:'$'+sy.BG_OLD_IRQ.toString(16),
+ savedBytes:(0x93f6-last-1),
+ reductionPercent:+((0x93f6-last-1)/0x13f6*100).toFixed(1)
 },null,2));
