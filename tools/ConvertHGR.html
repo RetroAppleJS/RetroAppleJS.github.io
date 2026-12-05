@@ -89,7 +89,7 @@
           <label for="cropHeight">Height <input id="cropHeight" type="number" min="1" step="1" disabled></label>
         </div>
         <div class="row"><span class="small">Aspect ratio: <output id="cropRatio" class="cropRatio" aria-live="polite">—</output></span><button id="cropReset" disabled>Reset crop</button></div>
-        <div class="small">Draw a rectangle on the Original preview, or enter pixel coordinates. Aspect ratio is unrestricted.</div>
+        <div class="small">Draw a rectangle on the Original preview, or enter pixel coordinates. Aspect ratio is unrestricted. Crop is retained across image loads.</div>
       </div>
     </section>
 
@@ -729,6 +729,8 @@ const PALETTE=[[0,0,0],[20,245,60],[255,68,253],[255,255,255],[0,0,0],[255,106,6
 const PALNAME=['black','green','purple','white','black2','orange','blue','white2'];
 let settings={image:{greyscale:false,stretchHistogram:false,gamma:1.30,maxColorShift:1},scaling:{filter:'bilinear',fillMode:'default',horizontalNudge:0,verticalNudge:0,applePixelAspect:256/280},matching:{perceptual:false,lumaEmphasis:.80,perceptualR:.30,perceptualG:.52,perceptualB:.18},dither:{orderedMode:0,mapSize:2,orderedOffset:0,accumulateErrors:true,error:{A:1,B:2,C:2,D:2,E:1,F:1}}};
 let source={fileName:'',width:0,height:0,rgb:null,bitmap:null,objectUrl:null,crop:null};
+// Keep the requested still-image crop in original-image pixels, separately from any temporary bounds clamping.
+let preferredSourceCrop=null;
 let result=null,requestId=0,currentRequest=0,dirty=true,sourceView='original',outputView='color',autoTimer=0,fileLoadVersion=0;
 const camera={active:false,stream:null,requestId:0,settingsRevision:0,requestRevision:0,lastCompletedAt:0,fpsSamples:[],canvas:document.createElement('canvas'),crop:null,cropWidth:0,cropHeight:0};
 const workerSource=$('worker-source').textContent,workerUrl=URL.createObjectURL(new Blob([workerSource],{type:'text/javascript'})),worker=new Worker(workerUrl);
@@ -788,6 +790,7 @@ function normalizeSourceCrop(crop,w,h){
  return {x,y,width:clamp(integer(crop?.width,w-x),1,w-x),height:clamp(integer(crop?.height,h-y),1,h-y)};
 }
 function isFullSourceCrop(crop,w,h){return crop.x===0&&crop.y===0&&crop.width===w&&crop.height===h;}
+function sameSourceCrop(a,b){return !!a&&!!b&&a.x===b.x&&a.y===b.y&&a.width===b.width&&a.height===b.height;}
 function sourceCropRatio(crop){
  let a=crop.width,b=crop.height;
  while(b){const remainder=a%b;a=b;b=remainder;}
@@ -836,7 +839,8 @@ function refreshCropControls(){
   if(state){input.max=max[key];if(input.value!==String(state.crop[key]))input.value=state.crop[key];}
   else {input.removeAttribute('max');input.value=key==='x'||key==='y'?0:'';}
  }
- $('cropReset').disabled=!state||isFullSourceCrop(state.crop,state.w,state.h);
+ // Reset must also be available when a smaller image temporarily clamps a saved crop to its full bounds.
+ $('cropReset').disabled=!state||(isFullSourceCrop(state.crop,state.w,state.h)&&(state.owner!==source||sameSourceCrop(preferredSourceCrop,state.crop)));
  $('cropRatio').textContent=state?sourceCropRatio(state.crop):'—';
  drawCropOverlay();
 }
@@ -862,7 +866,8 @@ function drawCropOverlay(){
 function applySourceCrop(crop){
  const state=currentCropSource();if(!state)return;
  const next=normalizeSourceCrop(crop,state.w,state.h);
- const changed=Object.keys(next).some(key=>next[key]!==state.crop[key]);
+ const changed=!sameSourceCrop(next,state.crop);
+ if(state.owner===source&&(changed||crop===null))preferredSourceCrop={...next};
  state.owner.crop=next;
  refreshCropControls();
  if(!changed)return;
@@ -934,7 +939,9 @@ function installImageSource(fileName,w,h,rgb,bitmap,objectUrl,infoText){
  clearTimeout(autoTimer);
  currentRequest=++requestId; // Ignore results of conversions from a previous image.
  $('progress').hidden=true;
- source={fileName,width:w,height:h,rgb,bitmap,objectUrl,crop:normalizeSourceCrop(null,w,h)};
+ const crop=normalizeSourceCrop(preferredSourceCrop,w,h);
+ if(!preferredSourceCrop)preferredSourceCrop={...crop};
+ source={fileName,width:w,height:h,rgb,bitmap,objectUrl,crop};
  result=null;setSourceTab('original');drawOutput();
  $('sourceInfo').textContent=infoText;refreshCropControls();drawSource();
  markDirty('Image loaded — press Convert / Reload.');
