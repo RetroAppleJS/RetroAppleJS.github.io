@@ -141,7 +141,8 @@ increases the DOS **file** length by 512 bytes, but does **not** add
 | Historical fixed-layout binary | 5,110 | `$8000–$93F5` |
 | Packed IRQ and state, fixed replay | 4,036 | `$8000–$8FC3` |
 | Fully packed, pre-relocation | **3,850** | **`$8000–$8F09`**, shadows separately at `$9400/$9500` |
-| Right-aligned below ProntoDOS | **4,362** | **`$84F6–$95FF`**, including both 256-byte shadows |
+| Right-aligned below ProntoDOS (original) | 4,362 | `$84F6–$95FF`, including both 256-byte shadows |
+| **BRUN/HIMEM-protected revision** | **4,408** | **`$84C8–$95FF`**, including both shadows |
 
 The core executable/data portion is now **3,896 bytes**, including the protected BRUN startup. The DOS
 binary is now **4,408 bytes** because it contains the two shadow
@@ -179,8 +180,13 @@ through the actual `ASM_core.js` code path. Its relocation checks require
 a **fully contiguous `$84C8–$95FF` image** of **4,408 bytes**, with
 the entry JMP at `$84C8`, core bytes ending at `$93FF`, initialized
 zero-page shadow allocations at `$9400` and `$9500`, and no emitted
-bytes in ProntoDOS's `$9600+` range. It also checks the protected BASIC
-input backup, replay/IRQ/state ordering, and ampersand commands.
+bytes in ProntoDOS's `$9600+` range. It verifies the 6502 startup in a
+CPU emulator, the new DOS warmstart return, HIMEM/FRETOP reservation,
+ampersand vector installation, and a synthetic PSIDv2 file's first
+silent `&PLAY` through native parser, checksum, INIT and IRQ setup.
+
+These are CPU-level smoke tests, not yet a full emulator test with
+ProntoDOS's actual I/O hooks and SID audio hardware.
 
 Run `node tools/SID_Player_V2_3_DOS_verify.js`.
 
