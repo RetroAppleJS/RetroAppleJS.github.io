@@ -57,6 +57,38 @@ if(sourceText.includes('AMP_INFO_CACHED') ||
    sourceText.includes('AMP_DEFAULT_TEXT') ||
    sourceText.includes('DEFAULT SUBTUNE:'))
  throw Error('&INFO must not skip the hex prompts or print default subtune');
+
+// V2.4 console contract: &INFO presents metadata; successful &PLAY is silent.
+if(!sourceText.includes("VERSION_TEXT  ASC 'PSID:V2.4'") ||
+   !sourceText.includes("SONGS_TEXT    ASC '   TUNES: '"))
+ throw Error('Expected PSID:V2.4 and TUNES labels');
+if(sourceText.includes('PSID FILE INSPECTION') ||
+   sourceText.includes("SUBTUNES: ") ||
+   sourceText.includes("ASC 'PLAYING'") ||
+   sourceText.includes('READY_TEXT'))
+ throw Error('Obsolete inspection heading, subtune label, or PLAYING text remains');
+const between=(start,end)=>{
+ const a=sourceText.indexOf(start),b=sourceText.indexOf(end,a+start.length);
+ if(a<0||b<=a)throw Error('Unable to isolate assembly block: '+start);
+ return sourceText.slice(a,b);
+};
+const setup=between('\nNATIVE_SETUP\n','\nASK_START\n');
+if(/JSR PRINT_AX/.test(setup))
+ throw Error('NATIVE_SETUP printed an unwanted inspection heading');
+const auto=between('\nASK_START\n','\nAMP_ASK_START\n');
+if(/JSR (PRINT_AX|AMP_SHOW_RANGE|NEWLINE)/.test(auto))
+ throw Error('&PLAY auto-accepted source range must be silent');
+const render=between('\nDEFAULT_OK\n','\nAMP_SELECT_SONG\n');
+if(!render.includes('LDA AMP_INFO_ONLY') ||
+   !render.includes('BEQ TITLE_CAPTURE_BEGIN') ||
+   !render.includes('BEQ TITLE_SKIP_ECHO') ||
+   !render.includes('BEQ TITLE_END'))
+ throw Error('Metadata/title rendering is not gated behind &INFO');
+const play=between('\nAMP_PLAY_FIRST\n','\nAMP_SELECT_RESIDENT\n');
+if(/JSR (AMP_SHOW_RANGE|PRINT_AX|NEWLINE)/.test(play) ||
+   /JMP AMP_SHOW_RANGE/.test(play))
+ throw Error('&PLAY startup still emits text');
+
 if(!/AMP_ASK_START\s+LDA #<START_TEXT[\s\S]*?JSR READ_HEX/.test(sourceText) ||
    !/ASK_LENGTH\s+LDA #<LENGTH_TEXT[\s\S]*?JSR READ_HEX/.test(sourceText))
  throw Error('Expected editable hexadecimal address and length prompts');

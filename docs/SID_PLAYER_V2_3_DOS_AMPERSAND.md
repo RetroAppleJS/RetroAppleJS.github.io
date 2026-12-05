@@ -1,4 +1,4 @@
-# Apple II SID Player V2.3 — DOS-native Applesoft ampersand commands
+# Apple II SID Player V2.4 — DOS-native Applesoft ampersand commands
 
 **Implementation:** `asm/AUDIO/SID_PLAYER_V2_3_DOS_AMPERSAND.S`
 
@@ -21,7 +21,7 @@ It **does not** use the unrelated `SID2MB.S` SREG/Mockingboard playback route.
    ampersand hook at `$03F5–$03F7`, then returns to BASIC with:
 
    ```text
-   APPLE ][ SID PLAYER V2.3
+   APPLE ][ SID PLAYER V2.4
    &PLAY=2 -> PLAY TUNE (DEFAULT=NEXT)
    &INFO -> SONG INFO  &STOP -> STOP PLAY
    ```
@@ -58,7 +58,7 @@ entry is saved for unrecognized commands.
 
 ```text
 ]BRUN SIDPLAYER
-APPLE ][ SID PLAYER V2.3
+APPLE ][ SID PLAYER V2.4
 &PLAY=2 -> PLAY TUNE (DEFAULT=NEXT)
 &INFO -> SONG INFO  &STOP -> STOP PLAY
 

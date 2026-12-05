@@ -307,9 +307,6 @@ DEFAULT_OK
             LDA #<VERSION_TEXT
             LDX #>VERSION_TEXT
             JSR PRINT_AX
-            LDA VERSION
-            ORA #$B0
-            JSR $FDED
             LDA #<SONGS_TEXT
             LDX #>SONGS_TEXT
             JSR PRINT_AX
@@ -946,7 +943,7 @@ START_TEXT    ASC 'PSID START  ($HEX): '
               .BYTE $00
 LENGTH_TEXT   ASC 'PSID LENGTH ($HEX): '
               .BYTE $00
-VERSION_TEXT  ASC 'PSID:V'
+VERSION_TEXT  ASC 'PSID:V2.4'
               .BYTE $00
 SONGS_TEXT    ASC '   TUNES: '
               .BYTE $00
@@ -1787,7 +1784,7 @@ AMP_TEMP .BYTE $00,$00
 AMP_DIGITS .BYTE $00
 AMP_DIGIT .BYTE $00
 AMP_TITLE .RES $1E,$00
-AMP_HELP_TEXT ASC 'APPLE ][ SID PLAYER V2.3'
+AMP_HELP_TEXT ASC 'APPLE ][ SID PLAYER V2.4'
               .BYTE $0D
               ASC '&PLAY=2 -> PLAY TUNE (DEFAULT=NEXT)'
               .BYTE $0D
