@@ -339,15 +339,7 @@ TITLE_DONE
             LDA #$00
             STA AMP_TITLE,X
             JSR NEWLINE
-            LDA #<AMP_DEFAULT_TEXT
-            LDX #>AMP_DEFAULT_TEXT
-            JSR PRINT_AX
-            LDA DEFAULT_SONG
-            STA VALUE16
-            LDA DEFAULT_SONG+1
-            STA VALUE16+1
-            JSR PRINT_DECIMAL
-            JSR NEWLINE
+            ; Keep the header default for bare &PLAY, but don't print it.
             LDA #$01
             STA AMP_META_VALID
             LDA AMP_INFO_ONLY
@@ -1749,19 +1741,22 @@ AMP_RESIDENT_OK
             SEI
             JMP BG_NEXT_CHECK_SPEED
 
-; &INFO: use original editable Monitor address/length prompts.
-; No PSID INIT/PLAY calls; cache title and tune count. The line input
-; at $0200 is backed up in reserved player RAM while asking questions.
+; &INFO: always offer editable hexadecimal START and LENGTH, including
+; after PLAY or STOP. The old cached-information branch skipped input.
+; Stop playback before starting the Monitor editor: the PSID parser
+; temporarily uses the same zero page as the IRQ music context.
+; On success, &PLAY uses the freshly confirmed range without prompting.
+; $0200 Applesoft command line is preserved across Monitor input.
 AMP_INFO
-            LDA BG_REPLAY_READY
-            BNE AMP_INFO_CACHED
-            JSR AMP_BACKUP_INPUT
-            JSR SAVE_APPLE_ZP
+            JSR BG_STOP
             LDA #$00
+            STA BG_REPLAY_READY    ; discard previous resident tune
             STA AMP_META_VALID
             STA AMP_AUTO_RANGE
             LDA #$01
             STA AMP_INFO_ONLY
+            JSR AMP_BACKUP_INPUT
+            JSR SAVE_APPLE_ZP
             JSR NATIVE_SETUP
             PHP
             LDA #$00
@@ -1769,47 +1764,6 @@ AMP_INFO
             JSR RESTORE_APPLE_ZP
             JSR AMP_RESTORE_INPUT
             PLP
-            RTS
-
-AMP_INFO_CACHED
-            JSR AMP_SHOW_RANGE
-            LDA #<TITLE_TEXT
-            LDX #>TITLE_TEXT
-            JSR PRINT_AX
-            LDA #<AMP_TITLE
-            LDX #>AMP_TITLE
-            JSR PRINT_AX
-            JSR NEWLINE
-            LDA #<SONGS_TEXT
-            LDX #>SONGS_TEXT
-            JSR PRINT_AX
-            LDA BG_SONGS
-            STA VALUE16
-            LDA BG_SONGS+1
-            STA VALUE16+1
-            JSR PRINT_DECIMAL
-            JSR NEWLINE
-            LDA #<AMP_DEFAULT_TEXT
-            LDX #>AMP_DEFAULT_TEXT
-            JSR PRINT_AX
-            LDA DEFAULT_SONG
-            STA VALUE16
-            LDA DEFAULT_SONG+1
-            STA VALUE16+1
-            JSR PRINT_DECIMAL
-            JSR NEWLINE
-            LDA #<AMP_CURRENT_TEXT
-            LDX #>AMP_CURRENT_TEXT
-            JSR PRINT_AX
-            LDA BG_SELECTED
-            CLC
-            ADC #$01
-            STA VALUE16
-            LDA #$00
-            ADC #$00
-            STA VALUE16+1
-            JSR PRINT_DECIMAL
-            JSR NEWLINE
             RTS
 
 AMP_SHOW_RANGE
@@ -1866,10 +1820,6 @@ AMP_HELP_TEXT ASC 'APPLE ][ SID PLAYER V2.3'
 AMP_AUTO_TEXT ASC 'PSID START $'
               .BYTE $00
 AMP_LENGTH_TEXT ASC '  LENGTH $'
-              .BYTE $00
-AMP_DEFAULT_TEXT ASC 'DEFAULT SUBTUNE: '
-              .BYTE $00
-AMP_CURRENT_TEXT ASC 'CURRENT SUBTUNE: '
               .BYTE $00
 AMP_SAVED_LINE .RES $100,$00
 

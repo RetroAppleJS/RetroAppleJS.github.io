@@ -36,16 +36,19 @@ It **does not** use the unrelated `SID2MB.S` SREG/Mockingboard playback route.
 
 | Command | Behavior |
 |---|---|
-| `&INFO` | Presents editable 4-digit hexadecimal **start address** and **byte length** pre-filled from the last DOS BLOAD. Return accepts each default; Backspace edits. After validation, shows PSID version, number of subtunes, title, and default subtune. **Does not play.** |
+| `&INFO` | **Every time it is invoked**, presents editable 4-digit hexadecimal **PSID START** and **PSID LENGTH**, pre-filled from the last DOS BLOAD. Return accepts each proposed value; Backspace edits it. After validation, shows only the PSID version, number of subtunes, and title (no default-subtune line). It **stops any current playback** before inspecting the requested file, but does not start music. |
 | `&PLAY` | If no song was loaded with `&INFO`, **automatically adopts** the last BLOAD's PSID address and length, **prints both values in hex**, validates PSID header/range, and starts the header's default subtune **without asking for confirmation**. If music has already been initialized, advances to the next subtune (wrapping at the end). |
 | `&PLAY=2` | Same auto-acceptance and validation behavior when first used; plays explicit subtune **2** (1-based). Accepts numeric **literals 1–256** within the file's actual subtune count. Once the player is resident, changes subtunes through its native IRQ-safe stop-and-replay path. |
 | `&STOP` | Stops background IRQ playback and silences SID outputs. Leaves the ampersand commands installed; subsequent `&PLAY` or `&PLAY=n` works without BRUN. |
 
 For a PSID previously inspected by `&INFO`, the first `&PLAY` uses that
 **confirmed** address range rather than replacing it with DOS metadata.
-After playback starts, `&INFO` displays the cached range/title/subtune count,
-default and current subtune, without rereading staged bytes that may have
-been overwritten by music.
+`&INFO` always shows the original interactive hexadecimal prompts, even
+after `&PLAY` or `&STOP`. It intentionally stops current playback and
+re-reads the raw PSID header and requested range. **If the PSID executable
+has overwritten the staged file bytes during the earlier playback, BLOAD
+the raw PSID again before `&INFO`.** The default subtune is still used
+internally by bare `&PLAY`, but its number is not displayed by `&INFO`.
 
 The command handler recognizes Applesoft's **STOP token `$B3`** and
 **equals token `$D0`** (also accepts literal `=`). The original ampersand
@@ -82,10 +85,11 @@ no editable prompts unless you explicitly request `&INFO`.
   remain contiguous.
 - Music zero-page context: `$9400–$94FF`; interrupted Applesoft zero-page
   backup: `$9500–$95FF`. ProntoDOS starts at `$9600`.
-- During `&INFO`, the original Monitor editable input routine modifies
-  `$0200–$02FF`, including the current Applesoft command line. The new
-  handler protects it in a **reserved 256-byte buffer within player RAM**,
-  then restores it before returning.
+- During **each** `&INFO`, the original Monitor editable input routine
+  modifies `$0200–$02FF`, including the current Applesoft command line.
+  The handler protects it in a **reserved 256-byte buffer within player
+  RAM**, then restores it before returning. To keep parser and music
+  zero-page contexts separate, any running song is stopped before inspection.
 - The original C64 PSID executable must be compatible with Apple II's 6502,
   must not overwrite resident code, and must meet the existing native player
   range and speed restrictions. No RSID, unsupported CIA-timed songs,
@@ -101,7 +105,7 @@ all key ampersand command entry symbols.
 
 Run `node tools/SID_Player_V2_3_DOS_verify.js`.
 
-**Remaining gate:** verify the first `&INFO` edit path, auto-acknowledged
-first `&PLAY`, `&PLAY=2`, next/wrap, `&STOP`/resume, and IRQ coexistence
-in the real RetroAppleJS emulated Apple II. The source is intentionally
-provided in a draft PR pending those interactive audio tests.
+**Remaining gate:** verify repeatable `&INFO` editing (before and after playback),
+auto-acknowledged first `&PLAY`, `&PLAY=2`, next/wrap, `&STOP`/resume,
+and IRQ coexistence in the RetroAppleJS emulator. Actual audio and
+Monitor keyboard interactions still require runtime testing.
