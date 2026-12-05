@@ -62,8 +62,9 @@ On `BRUN SIDPLAYER`, the installer now:
 `BRUN SIDPLAYER` should return to `]` before you use `BLOAD`.
 If `&PLAY` cannot start, the error message now includes a diagnostic
 digit: **1** invalid native descriptor, **2** missing SID card/unsupported
-slot, **3** executable payload/checksum failure, **4** another playback
-instance already active. Success remains silent.
+slot, or **3** executable payload/checksum failure. Internal status 4
+means playback is already active and does not print that error. Success
+remains silent.
 
 ## Commands
 
