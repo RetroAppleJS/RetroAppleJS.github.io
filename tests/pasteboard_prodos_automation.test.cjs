@@ -77,8 +77,7 @@ function mockDeviceHost(opts={}) {
         }
     };
     const elements=opts.editor? {
-        EMU_pasteboardScriptEditor:{value:opts.editor},
-        EMU_pasteboardScriptMode:{value:"program",disabled:false},
+        EMU_pasteboardScriptEditor:{value:"const states={start:async ({apple})=>{"+opts.editor+"\nreturn {done:true};}};"},
         EMU_pasteboardScriptStatus:{textContent:"ready"},
         EMU_pasteboardScriptRun:{disabled:false},
         EMU_pasteboardScriptStop:{disabled:true},
@@ -137,6 +136,7 @@ test("text.waitForReady waits for sustained new guest polling even with idle sch
         }
     });
     assert.equal(runner.api.run(),true);
+    runner.api.onFrame();
     await new Promise(resolve=>setTimeout(resolve,220));
     assert.equal(runner.elements.EMU_pasteboardScriptStatus.textContent,"ready");
     assert.ok(n>=5);
@@ -156,6 +156,7 @@ test("prompt readiness proceeds with no A2KBD polls when the boot menu is visibl
     });
     assert.equal(query.api.invoke("text.status").pollCount,0);
     assert.equal(query.api.run(),true);
+    query.api.onFrame();
     await new Promise(resolve=>setTimeout(resolve,120));
     assert.equal(query.elements.EMU_pasteboardScriptStatus.textContent,"ready");
     assert.ok(samples>0);
@@ -180,6 +181,7 @@ test("visible ProDOS menu is ready when host keyboard capture is inactive but te
     assert.equal(input.inputOpen,true);
     assert.equal(input.target,"0:A2KBD:text");
     assert.equal(query.api.run(),true);
+    query.api.onFrame();
     await new Promise(resolve=>setTimeout(resolve,110));
     assert.equal(query.elements.EMU_pasteboardScriptStatus.textContent,"ready");
     assert.doesNotMatch(query.elements.EMU_pasteboardScriptConsoleFallback.value,
@@ -202,6 +204,7 @@ test("readiness uses active VIDEXTXT port instead of motherboard host focus", as
     assert.equal(status.inputOpen,true);
     assert.equal(status.hostCaptureActive,false);
     query.api.run();
+    query.api.onFrame();
     await new Promise(resolve=>setTimeout(resolve,110));
     assert.equal(query.elements.EMU_pasteboardScriptStatus.textContent,"ready");
 });
@@ -218,6 +221,7 @@ test("visible prompt does not incorrectly declare readiness when input port is c
     });
     assert.equal(query.api.invoke("text.status").active,false);
     query.api.run();
+    query.api.onFrame();
     await new Promise(resolve=>setTimeout(resolve,110));
     assert.equal(query.elements.EMU_pasteboardScriptStatus.textContent,"error");
     assert.match(query.elements.EMU_pasteboardScriptConsoleFallback.value,
@@ -247,6 +251,7 @@ test("prompt readiness times out with keyboard and screen diagnostics", async ()
         }
     });
     query.api.run();
+    query.api.onFrame();
     await new Promise(resolve=>setTimeout(resolve,180));
     assert.equal(query.elements.EMU_pasteboardScriptStatus.textContent,"error");
     assert.match(query.elements.EMU_pasteboardScriptConsoleFallback.value,
@@ -272,6 +277,7 @@ test("one brief burst of boot-time keyboard polling is not mistaken for ready", 
         }
     });
     assert.equal(runner.api.run(),true);
+    runner.api.onFrame();
     await new Promise(resolve=>setTimeout(resolve,270));
     assert.equal(runner.elements.EMU_pasteboardScriptStatus.textContent,"error");
     assert.match(runner.elements.EMU_pasteboardScriptConsoleFallback.value,

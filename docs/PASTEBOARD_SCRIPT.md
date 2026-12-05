@@ -15,26 +15,21 @@ window or an overlay tied to the Apple II screen. Macros can temporarily hide
 it to let users watch the screen and show it again without interrupting
 execution.
 
-## Execution modes
+## State-machine execution
 
-PASTEBOARD SCRIPT defaults to **State Machine**. A compact **Mode** selector
-switches between:
+PASTEBOARD SCRIPT uses **State Machine** execution exclusively. One named state
+handler is invoked after each eligible frame of the existing
+`EMU_systemSchedulerWake()` / `apple2plus.cycle()` processing loop.
+The normal 10 FPS setting produces up to 10 calls/sec; changing FPS changes
+the cadence without adding a timer.
 
-- **State Machine** — one named state handler is invoked after each frame of
-  the existing `EMU_systemSchedulerWake()` / `apple2plus.cycle()` processing
-  loop. The normal 10 FPS setting produces up to 10 state-handler calls/sec.
-  Changing the existing FPS setting changes the state-machine call cadence,
-  without creating another timer.
-- **Program** — the established, one-shot async JavaScript macro runner.
-  Previously shared ProDOS Program-mode macros remain compatible.
+The console reports state names at startup, transitions, pause/resume and
+completion. The header reports ready, running, paused, stopped or error.
+The filename field is flexible, and both IDE and console can be resized vertically.
 
-Switching modes preserves each mode's editor contents separately for the
-current page session. The **Example** button resets the current mode's
-example. **ProDOS Demo** now selects State Machine mode and loads the
-frame-driven ProDOS boot script.
-New compressed `?pscript=` links include `pscriptMode=state|program`;
-legacy links without that flag remain in Program mode. No URI script runs
-automatically.
+Legacy one-shot Program sources may still be imported for editing, but must be
+converted to a state machine before RUN. Shared URLs include
+`pscriptMode=state`; old links can be opened as source without executing them.
 
 ### Persistent process data — `ctx.data`
 
@@ -91,7 +86,7 @@ reloads. During a run, integration/debugger code can inspect it through
 
 State Machine mode provides **RUN**, **Ⅱ PAUSE / ▶ RESUME**, and **■ STOP**
 controls below the editor. PAUSE is enabled only while a State Machine is
-running; Program mode retains RUN/STOP without the state-machine PAUSE.
+running.
 
 - **PAUSE** freezes further frame-handler invocations and prevents pending
   asynchronous state transitions. The current state, counters, arrays and
@@ -114,7 +109,7 @@ including `paused`, remains inspectable through
 
 The existing **STOP** remains cooperative. State timeouts prevent a macro
 from remaining forever in an unchanging state *while frames continue*,
-but as with Program mode, an infinite synchronous loop inside a handler
+but an infinite synchronous loop inside a handler
 can still block the browser. No extra CPU scheduler or Web Worker is added.
 
 ## Getting started
@@ -139,11 +134,9 @@ can still block the browser. No extra CPU scheduler or Web Worker is added.
    catalog's close control or **Back to IDE** to return without loading.
 8. **Clear** clears only the script console, not the pasteboard's main textarea.
 
-Source uploads and catalog selections infer **State Machine** mode when both
-`initialState` and `states` are declared; otherwise they select **Program**
-mode. Mode-specific editor text and filenames remain separate during a session.
-Source is never executed merely by importing it. Source replacement and catalog
-browsing are disabled during a running script. **Copy URI** is unchanged.
+Source uploads and catalog selections load text into the editor without
+executing it. Only state-machine sources can RUN. Source replacement and
+catalog browsing are disabled during a running script. **Copy URI** is unchanged.
 
 The current source is retained when the popup is hidden and reopened, but is
 **not saved automatically across page reloads**. Use **Download source** to
@@ -222,6 +215,26 @@ transfer; it does *not* guarantee that the guest program has already consumed
 every character. Synchronize a demonstration by waiting for a visible prompt
 or other observable state.
 
+### Wrapping existing one-shot macros
+
+Existing async API snippets can be migrated into a single state handler.
+For example:
+
+```javascript
+const initialState = "start";
+const states = {
+  start: async ({ apple, console, data }) => {
+    await apple.text.type('PRINT "HELLO"\r');
+    console.log(await apple.text.waitFor("HELLO", {timeout: 10000}));
+    return {done: true};
+  }
+};
+```
+
+The following API snippets belong inside an async state handler; they are
+not standalone executable Program scripts. A multi-state script can return
+another state name instead of `{done:true}` to continue on the next frame.
+
 ### Example: type and inspect
 
 ```javascript
@@ -293,7 +306,7 @@ active Canvas, GPU, Wave or WebGPU renderer**. Supported modes:
 
 The recorder is retained across RUN/STOP cycles until explicitly cleared,
 allowing a stopped or failed macro's captured frames to be exported in a later
-script. Both **Program** and **State Machine** modes use the same API.
+script. All state handlers use the same API.
 
 ### Buffering and reliable change detection
 
@@ -414,8 +427,7 @@ The built-in **ProDOS Demo** uses State Machine mode: its `mountDisk`
 state selects **400%**, and its `finish` state restores **100%**
 before reopening the Script window. If STOP, an exception, or a state
 timeout interrupts the process, the runner restores the previous CPU
-speed and reopens the editor if the macro hid it. The `try/finally`
-example above remains suitable for **Program** mode.
+speed and reopens the editor if the macro hid it. The snippet above belongs inside an async state handler.
 
 ## Compressed \`?pscript=\` URLs
 
@@ -540,7 +552,7 @@ display.
 Open PASTEBOARD SCRIPT, click **Source Code Catalog**, select
 [`PASTEBOARD_ProDOS8_Offline_Boot.js`](../scripts/Pasteboard/PASTEBOARD_ProDOS8_Offline_Boot.js)
 from `scripts/Pasteboard/`, then click **RUN**. Loading the file selects
-**State Machine** mode automatically. Alternatively use **Upload source** for
+the state-machine editor. Alternatively use **Upload source** for
 a downloaded copy, or share it through a compressed `?pscriptMode=state`
 URI. The demo:
 

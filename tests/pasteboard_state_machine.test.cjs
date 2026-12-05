@@ -12,9 +12,8 @@ const source=fs.readFileSync(path.join(ROOT,"res/EMU_pasteboard_script.js"),"utf
 const main=fs.readFileSync(path.join(ROOT,"res/EMU_apple2main.js"),"utf8");
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
-function fixture(script,mode="state") {
+function fixture(script) {
     const elements={
-        EMU_pasteboardScriptMode:{value:mode,disabled:false},
         EMU_pasteboardScriptEditor:{value:script},
         EMU_pasteboardScriptStatus:{textContent:"ready"},
         EMU_pasteboardScriptRun:{disabled:false},
@@ -103,7 +102,7 @@ test("ctx.data is exactly the same reference across repeated calls and transitio
     assert.match(f.output,/COMPLETE state=second/);
 });
 
-test("new RUN creates new data and Program ignores frame callbacks",async()=>{
+test("new RUN creates new data and rejects legacy Program source",async()=>{
     const f=fixture("const states={start:({data})=>{data.count=1;return {done:true};}};");
     f.api.run();
     const old=f.api.stateMachine.inspect().data;
@@ -112,11 +111,11 @@ test("new RUN creates new data and Program ignores frame callbacks",async()=>{
     f.api.run();
     assert.notStrictEqual(f.api.stateMachine.inspect().data,old);
     f.api.stop();
-    f.elements.EMU_pasteboardScriptMode.value="program";
     f.elements.EMU_pasteboardScriptEditor.value='console.log("LEGACY");';
-    f.api.run();await flush();
+    assert.equal(f.api.run(),false);
     assert.equal(f.api.onFrame(),false);
-    assert.match(f.output,/LEGACY/);
+    assert.doesNotMatch(f.output,/LEGACY/);
+    assert.match(f.output,/must define an object named states/);
 });
 
 test("pending async state handler is never invoked concurrently",async()=>{
@@ -246,15 +245,24 @@ test("STOP while paused cancels pending actions and next RUN starts fresh",async
     f.api.stop();
 });
 
-test("Program mode keeps its STOP but does not enable State Machine PAUSE",async()=>{
-    const f=fixture("await apple.wait(2000);","program");
+test("console traces states, pause, completion and restart",async()=>{
+    const f=fixture("const states={start:()=> 'next',next:()=>({done:true})};");
+    assert.equal(f.api.run(),true);
+    assert.match(f.output,/State machine started: start/);
+    f.api.onFrame();await flush();
+    assert.match(f.output,/start → next/);
+    f.api.pause();
+    assert.match(f.output,/\[SM\] PAUSE next/);
+    assert.equal(f.elements.EMU_pasteboardScriptStatus.textContent,"paused");
+    f.api.pause();f.api.onFrame();await flush();
+    assert.match(f.output,/\[SM\] RESUME next/);
+    assert.match(f.output,/COMPLETE state=next/);
+    assert.equal(f.elements.EMU_pasteboardScriptStatus.textContent,"ready");
     f.api.run();
-    assert.equal(f.elements.EMU_pasteboardScriptPause.disabled,true);
-    assert.equal(f.api.pause(),false);
-    assert.equal(f.api.onFrame(),false);
-    assert.equal(f.api.stop(),true);
+    assert.equal(f.api.stateMachine.inspect().state,"start");
+    f.api.stop();
+    assert.equal(f.elements.EMU_pasteboardScriptStatus.textContent,"stopped");
 });
-
 
 test("STOP while paused restores CPU speed and Script popup after state-machine boot",async()=>{
     const script=[

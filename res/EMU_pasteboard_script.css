@@ -51,14 +51,14 @@
 /* The shared CATALOG renders directly in place of the IDE textarea. */
 #EMU_pasteboardScriptEditor[hidden],
 #EMU_pasteboardScriptCatalog[hidden],
-#EMU_pasteboardScriptModeLabel[hidden],
 #EMU_pasteboardScriptFileInput[hidden] { display: none !important; }
 
 #EMU_pasteboardScriptFileName {
     box-sizing: border-box;
-    min-width: 60px;
-    max-width: 125px;
-    width: 120px;
+    flex: 1 1 180px;
+    min-width: 80px;
+    max-width: none;
+    width: 180px;
     padding: 1px 3px;
     font: 10px/17px Menlo,Consolas,monospace;
     border: 1px solid #bbb;
@@ -110,12 +110,15 @@
     cursor: default;
     opacity: .5;
 }
+#EMU_pasteboardScriptConsole,
 #EMU_pasteboardScriptConsole.VanillaTerm {
     width: 100%;
     height: 155px;
-    min-height: 155px;
-    max-height: 155px;
+    min-height: 100px;
+    max-height: none;
     box-sizing: border-box;
+    overflow: hidden;
+    resize: vertical;
 }
 #EMU_pasteboardScriptConsole .container {
     width: 100%;
@@ -168,22 +171,3 @@
     color: #555;
     font: 10px/14px arial,sans-serif;
 }
-
-
-.EMU_pasteboardScriptModeLabel {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font: 10px/16px Arial,sans-serif;
-    white-space: nowrap;
-}
-#EMU_pasteboardScriptMode {
-    max-width: 132px;
-    font: 10px/17px Arial,sans-serif;
-    padding: 1px 3px;
-    border: 1px solid #bbb;
-    border-radius: 4px;
-    background: rgba(255,255,255,.92);
-    color: #222;
-}
-#EMU_pasteboardScriptMode:disabled { opacity: .6; }

@@ -38,8 +38,6 @@ function hostFixture(script="console.log('Hello');",url="https://example.test/in
     }
     elements.EMU_pasteboardScriptToggle=node("button");
     elements.EMU_pasteboardScriptEditor=node("textarea");
-    elements.EMU_pasteboardScriptMode=node("select");
-    elements.EMU_pasteboardScriptMode.value="program";
     elements.EMU_pasteboardScriptEditor.value=script;
     elements.EMU_pasteboardScriptStatus=node("span");
     elements.EMU_pasteboardScriptRun=node("button");
@@ -115,13 +113,14 @@ test("CPU slider percent control uses existing CPU scheduler and updates percent
 
 test("macro may accelerate the CPU and restore normal speed", async () => {
     const fixture=hostFixture();
-    fixture.elements.EMU_pasteboardScriptEditor.value=[
+    fixture.elements.EMU_pasteboardScriptEditor.value="const states={start:async ({apple})=>{\n"+[
         "const old=await apple.cpu.getSpeed();",
         "await apple.cpu.setSpeed(400);",
         "await apple.wait(1);",
         "await apple.cpu.setSpeed(100);"
-    ].join("\n");
+    ].join("\n")+"\nreturn {done:true};}};";
     assert.equal(fixture.api.run(),true);
+    fixture.api.onFrame();
     await new Promise(r=>setTimeout(r,35));
     assert.deepEqual(fixture.speedCalls,[400,100]);
     assert.equal(fixture.currentSpeed(),100);
@@ -130,12 +129,13 @@ test("macro may accelerate the CPU and restore normal speed", async () => {
 
 test("STOP restores prior CPU speed even when the script's finally cannot await", async () => {
     const fixture=hostFixture();
-    fixture.elements.EMU_pasteboardScriptEditor.value=[
+    fixture.elements.EMU_pasteboardScriptEditor.value="const states={start:async ({apple})=>{\n"+[
         "await apple.cpu.setSpeed(400);",
         "await apple.wait(60000);",
         "await apple.cpu.setSpeed(100);"
-    ].join("\n");
+    ].join("\n")+"\nreturn {done:true};}};";
     assert.equal(fixture.api.run(),true);
+    fixture.api.onFrame();
     await new Promise(r=>setTimeout(r,10));
     assert.equal(fixture.currentSpeed(),400);
     assert.equal(fixture.api.stop(),true);
@@ -177,6 +177,7 @@ test("Copy URI preserves other query parameters and URL fragment", async () => {
     const parsed=new URL(uri);
     assert.equal(parsed.searchParams.get("model"),"A2P");
     assert.equal(parsed.hash,"#tab1");
+    assert.equal(parsed.searchParams.get("pscriptMode"),"state");
     assert.equal(fixture.api.uri.decode(parsed.searchParams.get("pscript")),
         fixture.elements.EMU_pasteboardScriptEditor.value);
     fixture.api.uri.importFromLocation(); // marks initial URL as handled

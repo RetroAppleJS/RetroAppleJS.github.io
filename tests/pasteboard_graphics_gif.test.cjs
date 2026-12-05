@@ -243,7 +243,6 @@ function hostFixture() {
     };
     const nodes={
         EMU_pasteboardScriptEditor:{value:""},
-        EMU_pasteboardScriptMode:{value:"program"},
         EMU_pasteboardScriptStatus:{textContent:"ready"},
         EMU_pasteboardScriptRun:{disabled:false},
         EMU_pasteboardScriptStop:{disabled:true},
@@ -321,14 +320,15 @@ test("GIF export performs no encoding/download until explicitly requested",()=>{
 
 test("capture works across script runs until explicitly cleared",async()=>{
     const h=hostFixture();
-    h.nodes.EMU_pasteboardScriptEditor.value=[
-        "await apple.graphics.capture({mode:'HGR'});",
-        "await apple.graphics.capture({mode:'HGR'});"
-    ].join("\n");
+    h.nodes.EMU_pasteboardScriptEditor.value="const states={start:async ({apple})=>{"+
+        "await apple.graphics.capture({mode:'HGR'});"+
+        "await apple.graphics.capture({mode:'HGR'});return {done:true};}};";
     assert.equal(h.api.run(),true);
+    h.api.onFrame();
     await new Promise(resolve=>setTimeout(resolve,15));
     assert.equal(h.api.invoke("graphics.status").frames,1);
     assert.equal(h.api.run(),true);
+    h.api.onFrame();
     await new Promise(resolve=>setTimeout(resolve,15));
     assert.equal(h.api.invoke("graphics.status").frames,1);
 });
