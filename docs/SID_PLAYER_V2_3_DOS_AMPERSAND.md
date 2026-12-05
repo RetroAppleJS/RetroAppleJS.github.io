@@ -15,10 +15,10 @@ It **does not** use the unrelated `SID2MB.S` SREG/Mockingboard playback route.
    RetroAppleJS assembler (`raJS` dialect). Code origin is `$8000`; assemble
    **all** generated padding, which is part of the one contiguous image.
 3. Save the assembled image as a DOS **binary file** (type B), for example
-   `SIDPLAYER`, at `$8000`, using the actual output length reported
-   by the current assembler. **Do not reuse the previous 5,110-byte or
-   4,036-byte BSAVE lengths**: this edition eliminates the last padding
-   boundary and has a shorter, dynamically calculated endpoint.
+   `SIDPLAYER`, at `$8000`, **3,850 bytes (`$0F0A`)** in the verified
+   build. Do not reuse the previous 5,110-byte or 4,036-byte BSAVE
+   lengths. If you edit the source, take the actual length from the
+   assembler rather than assuming it will remain unchanged.
 4. Type `BRUN SIDPLAYER`. The player installs the three-byte Applesoft JMP
    ampersand hook at `$03F5–$03F7`, then returns to BASIC with:
 
@@ -109,20 +109,24 @@ ampersand commands.
 |---|---:|---|
 | Historical fixed-layout binary | 5,110 | `$8000–$93F5` |
 | Packed IRQ and state, fixed replay | 4,036 | `$8000–$8FC3` |
-| Fully packed replay, IRQ and state | See current assembler output | Smaller again; no fixed replay address |
+| Fully packed replay, IRQ and state | **3,850** | **`$8000–$8F09`** |
 
 This changes the replay/IRQ/state entry addresses; only `BRUN` at
-`$8000` remains stable. No PSID decoding, playback logic, or
+`$8000` remains stable. The verified image is **1,260 bytes (24.7%)
+smaller than the original**, and **186 bytes smaller than the previous
+4,036-byte compact build**. No PSID decoding, playback logic, or
 ampersand command behavior is intentionally changed.
 
 ## Safety and memory
 
 - PSID staging: `$6000–$7FFF`, complete raw PSID up to 8 KiB.
-- Resident player: one contiguous DOS-loadable binary starting at
-  `$8000`, shorter than the previous 4,036-byte packed edition. All
-  replay, ampersand, IRQ, 256-byte BASIC buffer backup, and playback
-  state symbols use assembler-computed addresses. **Only `BRUN` at
-  `$8000` is a stable external entry.**
+- Resident player: one contiguous **3,850-byte** DOS-loadable binary
+  from `$8000` through `$8F09`. In the verified build,
+  `BG_REPLAY=$8746`, `AMP_INSTALL=$8AC4`,
+  `IRQ_HANDLER=$8E4C` and `BG_OLD_IRQ=$8EF4`.
+  The 256-byte BASIC input backup is at `$8D4C–$8E4B`.
+  **Only `BRUN` at `$8000` is a stable external entry.**
+  Other addresses are symbolic, and can move after source edits.
 - Music zero-page context: `$9400–$94FF`; interrupted Applesoft zero-page
   backup: `$9500–$95FF`. ProntoDOS starts at `$9600`.
 - During **each** `&INFO`, the original Monitor editable input routine
@@ -137,12 +141,12 @@ ampersand command behavior is intentionally changed.
 
 ## Build verification
 
-The file `tools/SID_Player_V2_3_DOS_verify.js` assembles through the actual
-`ASM_core.js` code path. It checks the fully contiguous image, BRUN
-entry, packed replay/IRQ/state ordering, the 256-byte BASIC input
-backup, the short output length, and the ampersand command symbols.
-The `$9400/$9500` ZP shadow blocks and `$9600+` ProntoDOS remain
-untouched.
+The file `tools/SID_Player_V2_3_DOS_verify.js` assembles through the
+actual `ASM_core.js` code path. GitHub Actions verified a fully
+contiguous 3,850-byte image (`$8000–$8F09`), BRUN entry, packed
+replay/IRQ/state ordering, the 256-byte BASIC input backup, and the
+ampersand command symbols. The `$9400/$9500` ZP shadow blocks and
+`$9600+` ProntoDOS remain untouched.
 
 Run `node tools/SID_Player_V2_3_DOS_verify.js`.
 
