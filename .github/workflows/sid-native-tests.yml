@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'asm/AUDIO/**'
+      - 'tools/SID_Player_V2_3_verify.js'
       - 'tools/SID_Phase2A_build.js'
       - 'tools/SID_Phase2B1_build.js'
       - 'tools/SID_Phase2B2_build.js'
@@ -56,6 +57,8 @@ jobs:
         run: |
           node tools/SID_ADSR_REFERENCE_COMPARE.js --fixture=adsr-rate-change --clock=PAL > "$RUNNER_TEMP/sid-adsr-comparison.json"
           node -e "const d=require(process.argv[1]); if(d.schema!=='retroapplejs.sid.adsr-cycle-comparison.v1'||d.runs.length!==2) process.exit(1)" "$RUNNER_TEMP/sid-adsr-comparison.json"
+      - name: Assemble SID Player V2.3 and check ampersand command bounds
+        run: node tools/SID_Player_V2_3_verify.js
       - name: Detect historical native PSID fixtures
         id: native-fixtures
         shell: bash
