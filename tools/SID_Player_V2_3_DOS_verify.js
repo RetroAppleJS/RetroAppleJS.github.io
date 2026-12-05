@@ -375,6 +375,64 @@ console.log(JSON.stringify({
 checkBoot(0x9600,ORIGIN);
 checkBoot(0x8000,0x8000);
 
+// Execute native PSID2 header validation, SID discovery (slot 4),
+// executable checksum/copy, INIT RTS and IRQ installation on the real
+// 6502 emulator. This covers the reported generic "SID 2B1 ERROR"
+// regression after BLOAD, rather than relying solely on static layout.
+function checkFirstPlay(){
+ const memory=new Uint8Array(65536);
+ for(const byte of a.bytes) memory[byte.pc]=byte.val;
+ let outputCalls=0;
+ memory[0xfded]=0x60; memory[0xfd8e]=0x60;
+ memory[0x03f5]=0x60; memory[0x03f6]=0xea; memory[0x03f7]=0xea;
+ memory[0x73]=0x00; memory[0x74]=0x96;
+ memory[0x6f]=0x00; memory[0x70]=0x96;
+ const hw={
+  read:(addr)=>{if(addr===0xfded||addr===0xfd8e)outputCalls++;return memory[addr];},
+  write:(addr,val)=>{memory[addr]=val;}
+ };
+ const cpu=new context.Cpu6502(hw);
+ cpu.setState({pc:ORIGIN,sp:0xff,p:0x24});
+ let steps=0;
+ while(cpu.watch().pc!==0x03d0 && steps++<20000)cpu.cycle();
+ if(cpu.watch().pc!==0x03d0)throw Error('BRUN never returned to DOS');
+ outputCalls=0;
+
+ const base=0x6000;
+ const pairs=[
+  [0,0x50],[1,0x53],[2,0x49],[3,0x44], // PSID
+  [4,0],[5,2],                            // PSID v2
+  [6,0],[7,0x7c],                         // data offset
+  [8,0x10],[9,0],                         // load $1000
+  [10,0x10],[11,0],                       // init $1000
+  [12,0x10],[13,1],                       // play $1001
+  [14,0],[15,1],[16,0],[17,1],           // one tune, default 1
+  [0x7c,0x60],[0x7d,0x60]                 // RTS; RTS
+ ];
+ for(const [off,val] of pairs)memory[base+off]=val;
+ const title='TEST';
+ for(let i=0;i<title.length;i++) memory[base+0x16+i]=title.charCodeAt(i);
+ memory[0xaa72]=0; memory[0xaa73]=0x60; // BLOAD address
+ memory[0xaa60]=0x7e; memory[0xaa61]=0; // 126 bytes
+ memory[0xc0c0]=0x53;                  // SID card in slot 4
+ memory[0x01fe]=0xff; memory[0x01ff]=0x04; // RTS -> sentinel $0500
+ cpu.setState({pc:sy.AMP_PLAY_FIRST,sp:0xfd,p:0x24});
+ let playSteps=0;
+ while(cpu.watch().pc!==0x0500 && playSteps++<120000)cpu.cycle();
+ if(cpu.watch().pc!==0x0500)
+  throw Error('Native first &PLAY did not return to caller');
+ if(memory[sy.ERRORCD]!==0 ||
+    memory[sy.BG_REPLAY_READY]!==1 ||
+    memory[sy.ACTIVE]!==1 ||
+    memory[0x1000]!==0x60 ||
+    memory[sy.BG_SELECTED]!==0)
+  throw Error('Native first &PLAY failed PSID install; error code '+
+              memory[sy.ERRORCD]);
+ if(outputCalls!==0)
+  throw Error('Successful &PLAY must print nothing');
+}
+checkFirstPlay();
+
 // Regression: &INFO must always re-enter the editable native hex prompts,
 // never silently return a cached metadata display after a previous &PLAY.
 const infoStart=sourceText.indexOf('\nAMP_INFO\n');
