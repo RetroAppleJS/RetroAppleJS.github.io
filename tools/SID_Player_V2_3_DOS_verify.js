@@ -93,9 +93,9 @@ if(/JSR (PRINT_AX|AMP_SHOW_RANGE|NEWLINE)/.test(auto))
  throw Error('&PLAY auto-accepted source range must be silent');
 const render=between('\nDEFAULT_OK\n','\nAMP_SELECT_SONG\n');
 if(!render.includes('LDA AMP_INFO_ONLY') ||
-   !render.includes('BEQ TITLE_CAPTURE_BEGIN') ||
-   !render.includes('BEQ TITLE_SKIP_ECHO') ||
-   !render.includes('BEQ TITLE_END'))
+   !render.includes('BEQ AMP_SKIP_METADATA_PRINT') ||
+   !render.includes('BEQ AMP_SKIP_TITLE_ECHO') ||
+   !render.includes('BEQ AMP_SKIP_TITLE_NEWLINE'))
  throw Error('Metadata/title rendering is not gated behind &INFO');
 const play=between('\nAMP_PLAY_FIRST\n','\nAMP_SELECT_RESIDENT\n');
 if(/JSR (AMP_SHOW_RANGE|PRINT_AX|NEWLINE)/.test(play) ||
