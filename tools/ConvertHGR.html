@@ -786,16 +786,11 @@ async function loadFile(file){
  const token=++fileLoadVersion;
  if(camera.active)stopCamera();
  ConvertHGRGifPicker.close();
- clearTimeout(autoTimer);
- currentRequest=++requestId; // Do not display stale conversions while a file is being selected.
+ // Keep the current source and its conversion intact until another image or frame is selected.
  if(ConvertHGRGifPicker.isGif(file)){
   try{
-   $('status').className='status';
-   $('status').textContent='Reading GIF frames…';
-   let selectedFrame=false;
    const multiple=await ConvertHGRGifPicker.pick(file,frame=>{
     if(token!==fileLoadVersion||camera.active)return;
-    selectedFrame=true;
     const rgba=frame.rgba,rgb=new Uint8Array(frame.width*frame.height*3);
     for(let s=0,t=0;s<rgba.length;s+=4){
      const alpha=rgba[s+3]/255;
@@ -809,13 +804,7 @@ async function loadFile(file){
      file.name+' — frame '+(frame.index+1)+' / '+frame.count+' — '+frame.width+' × '+frame.height);
    });
    if(token!==fileLoadVersion)return;
-   if(multiple){
-    if(!selectedFrame){
-     $('status').className='status';
-     $('status').textContent='Select a frame in the separate GIF frame-picker window.';
-    }
-    return;
-   }
+   if(multiple)return; // The floating picker handles selection or cancellation.
   }catch(e){if(token===fileLoadVersion)errStatus('Unable to open animated GIF: '+e.message);return;}
  }
  try{
