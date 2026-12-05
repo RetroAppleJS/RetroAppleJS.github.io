@@ -1,16 +1,15 @@
 ; Apple II SID Player V2.3 — DOS BLOAD / Applesoft ampersand commands.
 ; The Phase 2B.2 native header interpreter remains authoritative. IRQ playback
 ; uses the Phase 2C.1 CPU-clock SID timer, NOT foreground polling.
-; First-time native header parsing enters at NATIVE_ENTRY ($8000).
-; Resident labels BG_REPLAY, BG_STOP and BG_NEXT_SUBTUNE are actual CALL
-; targets (printed by the assembler); there is NO $1C00 jump table.
-; Load the raw PSID via DOS 3.3 BLOAD before starting this player.
+; BRUN loads and enters the first byte at NATIVE_ENTRY ($84F6).
+; BG_REPLAY, BG_STOP and BG_NEXT_SUBTUNE are assembler-resolved labels;
+; there is no fixed $8800 entry and no $1C00 jump table.
+; Load the raw PSID via DOS 3.3 BLOAD AFTER installing the player.
 ; After STOP, BG_REPLAY re-executes the saved original INIT from resident RAM.
-; DOS-safe single-load player begins at $8000 with BG_REPLAY at its
-; established $8800 entry. The IRQ service and state now follow the
-; ampersand code tightly; no artificial $9300/$93E0 gap is emitted.
-; The parser at $8000 is never overwritten by permitted music targets.
-; The music ZP shadow is $9400, foreground backup $9500.
+; The 3,850 executable/data bytes occupy $84F6-$93FF. The two 256-byte
+; zero-page shadow allocations occupy $9400-$94FF and $9500-$95FF.
+; The single DOS binary ends at $95FF, directly below ProntoDOS $9600.
+; No permitted music payload may overwrite this resident image.
 ; $9400 is the native descriptor BEFORE INIT, then becomes the C64
 ; music ZP shadow after INIT. No host transfer record is required.
 ; ProntoDOS $9600+ is never touched by our handler. Slot 4 is required.
@@ -20,7 +19,7 @@
 
 ; USAGE
 
-; BRUN SIDPLAYER (or CALL 32768) installs the $03F5 ampersand hook.
+; BRUN SIDPLAYER installs the $03F5 ampersand hook (load/entry $84F6).
 ; &INFO: editable DOS BLOAD address/length confirmation and PSID metadata.
 ; &PLAY: start default subtune, or NEXT if a song has already played.
 ; &PLAY=2: select subtune 2 (decimal 1..256).
@@ -30,7 +29,9 @@
 ; BLOAD the PSID AFTER BRUN SIDPLAYER so DOS metadata names the PSID.
 ; Player and header parse remain native 6502; SID card required in slot 4.
 
-            ORG $8000
+            ; $9600 - ($0F0A executable + $0200 shadow RAM) = $84F6.
+            ; Exact end and both shadow addresses are checked by CI.
+            ORG $84F6
 
 ; The Apple II Monitor ROM handles text entry. All prompts run before
 ; CLEAR_C64_ZP; the full original Apple zero page has already been saved.
@@ -957,7 +958,7 @@ INVALID_TEXT  .BYTE $0D
               ASC 'INVALID/UNSUPPORTED PSID / MEM RANGE'
               .BYTE $0D,$00
 
-; The replay routine follows the parser immediately. BRUN at $8000
+; The replay routine follows the parser immediately. BRUN at $84F6
 ; is the sole supported external entry; all internal calls use labels.
 ; No fixed-address or zero-filled padding remains in the binary.
 PAD_TO_CONTROLS            ; marker for contiguous-layout verification
@@ -1911,9 +1912,14 @@ BG_BYTE_INDEX    .BYTE $00
 BG_SPEED_BYTE    .BYTE $00
 
 ; ------------------ Phase 2B.2 transient native front end -------------
-; This UI/parser lives at $1000, and is allowed to be overwritten by
-; original C64 payload only AFTER it JMPs into high resident INSTALL.
-; Native parser remains at $8000 for repeated interactive entry.
-; DOS-loaded raw PSID files are capped to 8 KiB at $6000–$7FFF.
+; Entire resident image is right-aligned against ProntoDOS.
+; These are live scratch buffers, not filler: before INIT, $9400 contains
+; the native descriptor; after INIT it becomes the music zero-page shadow.
+; $9500-$95FF holds the interrupted foreground zero page in every IRQ.
+; Both buffers are emitted as part of the one contiguous DOS BLOAD binary.
+MUSIC_SHADOW_STORAGE
+            .RES $100,$00
+APPLE_SHADOW_STORAGE
+            .RES $100,$00
 
             .END
