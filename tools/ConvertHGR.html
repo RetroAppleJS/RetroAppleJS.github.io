@@ -855,7 +855,9 @@ function drawCropOverlay(){
   ctx.fillRect(g.x,y+ch,g.width,Math.max(0,g.y+g.height-y-ch));
  }
  ctx.strokeStyle='#79d2ff';ctx.lineWidth=1;
- ctx.strokeRect(Math.max(.5,x),Math.max(.5,y),Math.max(0,Math.min(c.width-1,cw)),Math.max(0,Math.min(c.height-1,ch)));
+ const left=Math.max(.5,Math.min(c.width-.5,x)),top=Math.max(.5,Math.min(c.height-.5,y));
+ const right=Math.max(left,Math.min(c.width-.5,x+cw)),bottom=Math.max(top,Math.min(c.height-.5,y+ch));
+ ctx.strokeRect(left,top,right-left,bottom-top);
 }
 function applySourceCrop(crop){
  const state=currentCropSource();if(!state)return;
@@ -866,7 +868,9 @@ function applySourceCrop(crop){
  if(!changed)return;
  if(!camera.active){
   clearTimeout(autoTimer);currentRequest=++requestId;$('progress').hidden=true;
-  result=null;drawOutput();drawSource();
+  result=null;drawOutput();
+  // The original pixels and crop overlay are already displayed; do not rebuild the full source canvas on every drag event.
+  if(sourceView!=='original')drawSource();
  }
  markDirty('Crop changed — output is not current.');
 }
