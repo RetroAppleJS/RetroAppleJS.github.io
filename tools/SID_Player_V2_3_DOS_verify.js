@@ -1,6 +1,6 @@
 'use strict';
 // Compiles the actual DOS-native ampersand player through ASM_core.js.
-// A 3,850-byte relocated player plus two 256-byte runtime shadow buffers
+// A 3,896-byte relocated player plus two 256-byte runtime shadow buffers
 // must make a contiguous DOS binary ending at $95FF, below ProntoDOS $9600.
 // This is a fixed right-aligned layout; changes in code length MUST fail CI
 // until the ORG and/or shadow allocation are adjusted explicitly.
@@ -14,12 +14,12 @@ const sourceText=fs.readFileSync(source,'utf8');
 const a=new context.ASM({dialect:'raJS'}).assemble(sourceText);
 if(a.errors.length)throw Error('Assembler errors:\n'+a.errors.map(e=>e.err||JSON.stringify(e)).join('\n'));
 if(!a.bytes.length)throw Error('No assembled bytes');
-const ORIGIN=0x84f6, PRONTODOS=0x9600;
+const ORIGIN=0x84c8, PRONTODOS=0x9600;
 let last=ORIGIN-1;
 for(const b of a.bytes){
  if(b.pc!==last+1)throw Error('Gap / overlap / out-of-order assembly at $'+b.pc.toString(16));
  if(b.pc<ORIGIN||b.pc>=PRONTODOS)
-  throw Error('Player byte outside permitted $84F6-$95FF: $'+b.pc.toString(16));
+  throw Error('Player byte outside permitted $84C8-$95FF: $'+b.pc.toString(16));
  last=b.pc;
 }
 if(last!==0x95ff || a.bytes.length!==(PRONTODOS-ORIGIN))
@@ -31,6 +31,7 @@ for(const [name,lo,hi] of [
  ['PAD_TO_CONTROLS',ORIGIN,0x9400],
  ['BG_REPLAY',ORIGIN,0x9400],
  ['AMP_INSTALL',ORIGIN,0x9400],
+ ['AMP_RESERVE_HIMEM',ORIGIN,0x9400],
  ['AMP_RESERVE_HIMEM',ORIGIN,0x9400],
  ['AMP_HANDLER',ORIGIN,0x9400],
  ['AMP_INFO',ORIGIN,0x9400],
@@ -80,31 +81,95 @@ if(byteAt(sy.NATIVE_ENTRY+1)!==(sy.AMP_INSTALL&255) ||
    byteAt(sy.NATIVE_ENTRY+2)!==(sy.AMP_INSTALL>>8))
  throw Error('BRUN jump target wrong');
 
-// BRUN must reserve the entire relocated image from Applesoft strings
-// and transfer to the documented DOS warm start, not return via RTS after
-// printing through DOS-hooked ROM COUT. These are execution-critical.
-const install=sourceText.slice(
+// BRUN installs the hook, protects Applesoft HIMEM/FRETOP, and
+// exits via DOS warmstart. Pure assembler layout is not enough.
+const bootSource=sourceText.slice(
  sourceText.indexOf('\nAMP_INSTALL\n'),
  sourceText.indexOf('\nAMP_HANDLER\n'));
-const help=sourceText.slice(
+const installSource=sourceText.slice(
+ sourceText.indexOf('\nAMP_INSTALL\n'),
+ sourceText.indexOf('\nAMP_HELP\n'));
+const helpSource=sourceText.slice(
  sourceText.indexOf('\nAMP_HELP\n'),
  sourceText.indexOf('\nAMP_RESERVE_HIMEM\n'));
-const himem=sourceText.slice(
+const himemSource=sourceText.slice(
  sourceText.indexOf('\nAMP_RESERVE_HIMEM\n'),
  sourceText.indexOf('\nAMP_HANDLER\n'));
-if(!/AMP_INSTALL\s+JSR AMP_RESERVE_HIMEM/.test(install) ||
-   !/JSR PRINT_AX\s+JMP \$03D0/.test(help) ||
-   /JSR PRINT_AX\s+RTS/.test(help) ||
-   !/STA \$73\s+STA \$6F/.test(himem) ||
-   !/STA \$74\s+STA \$70/.test(himem))
+if(!/AMP_INSTALL[\s\S]*?JSR AMP_RESERVE_HIMEM/.test(installSource) ||
+   !/JSR PRINT_AX[\s\S]*?JMP \$03D0/.test(helpSource) ||
+   !/STA \$73\s+STA \$6F/.test(himemSource) ||
+   !/STA \$74\s+STA \$70/.test(himemSource))
  throw Error('BRUN must reserve HIMEM and exit through DOS warmstart');
 if(byteAt(sy.AMP_INSTALL)!==0x20 ||
    byteAt(sy.AMP_INSTALL+1)!==(sy.AMP_RESERVE_HIMEM&255) ||
    byteAt(sy.AMP_INSTALL+2)!==(sy.AMP_RESERVE_HIMEM>>8))
- throw Error('BRUN installer must reserve HIMEM before DOS output');
+ throw Error('BRUN must reserve HIMEM before output');
 if(!/ERROR_TEXT\s+ASC 'SID 2B1 ERROR '/.test(sourceText) ||
    !/BAD_DONE\s+[\s\S]*?LDA ERRORCD/.test(sourceText))
- throw Error('SID errors must include their numeric diagnostic code');
+ throw Error('SID errors should reveal their diagnostic code');
+
+// CPU-level smoke test using the real RetroAppleJS 6502 implementation.
+vm.runInContext(fs.readFileSync(path.join(root,'res/EMU_cpu6502.js'),'utf8'),context,
+                {filename:'res/EMU_cpu6502.js'});
+function makeMachine(initialHimem){
+ const memory=new Uint8Array(65536);
+ for(const byte of a.bytes) memory[byte.pc]=byte.val;
+ memory[0x03f5]=0x60; memory[0x03f6]=0xea; memory[0x03f7]=0xea;
+ memory[0x73]=initialHimem&0xff; memory[0x74]=initialHimem>>8;
+ memory[0x6f]=initialHimem&0xff; memory[0x70]=initialHimem>>8;
+ memory[0xfded]=0x60; memory[0xfd8e]=0x60; // stub ROM output
+ let outputCalls=0;
+ const hw={read:adr=>{
+   if(adr===0xfded||adr===0xfd8e)outputCalls++;
+   return memory[adr];
+ },write:(adr,v)=>{memory[adr]=v;}};
+ const cpu=new context.Cpu6502(hw);
+ cpu.setState({pc:ORIGIN,sp:0xff,p:0x24});
+ let steps=0;
+ while(cpu.watch().pc!==0x03d0 && steps++<20000)cpu.cycle();
+ if(cpu.watch().pc!==0x03d0)throw Error('BRUN failed to reach DOS warmstart');
+ const himem=memory[0x73]|(memory[0x74]<<8);
+ const freetop=memory[0x6f]|(memory[0x70]<<8);
+ if(memory[0x03f5]!==0x4c ||
+    (memory[0x03f6]|(memory[0x03f7]<<8))!==sy.AMP_HANDLER)
+  throw Error('BRUN failed to install ampersand vector');
+ return {memory,cpu,himem,freetop,
+  resetOutput:()=>{outputCalls=0;},
+  getOutput:()=>outputCalls};
+}
+for(const [initial,expected] of [[0x9600,ORIGIN],[0x8000,0x8000]]){
+ const boot=makeMachine(initial);
+ if(boot.himem!==expected||boot.freetop!==expected)
+  throw Error('BRUN failed to protect or preserve HIMEM/FRETOP');
+}
+
+// Synthetic PSID v2 verifies first &PLAY after BLOAD: descriptor,
+// slot-4 SID detection, checksum, INIT return, and IRQ installation.
+const machine=makeMachine(0x9600);
+const m=machine.memory, cpu=machine.cpu, base=0x6000;
+const fields=[
+ [0,0x50],[1,0x53],[2,0x49],[3,0x44],
+ [4,0],[5,2], [6,0],[7,0x7c],
+ [8,0x10],[9,0], [10,0x10],[11,0], [12,0x10],[13,1],
+ [14,0],[15,1],[16,0],[17,1],
+ [0x7c,0x60],[0x7d,0x60]
+];
+for(const [off,value] of fields)m[base+off]=value;
+for(const [i,ch] of [...'TEST'].entries())m[base+0x16+i]=ch.charCodeAt(0);
+m[0xaa72]=0;m[0xaa73]=0x60;
+m[0xaa60]=0x7e;m[0xaa61]=0;
+m[0xc0c0]=0x53; // SID slot 4 signature
+m[0x01fe]=0xff;m[0x01ff]=0x04; // caller return -> $0500
+cpu.setState({pc:sy.AMP_PLAY_FIRST,sp:0xfd,p:0x24});
+machine.resetOutput();
+let playSteps=0;
+while(cpu.watch().pc!==0x0500 && playSteps++<120000)cpu.cycle();
+if(cpu.watch().pc!==0x0500)
+ throw Error('First &PLAY did not return to BASIC caller');
+if(m[sy.ERRORCD]!==0 || m[sy.BG_REPLAY_READY]!==1 ||
+   m[sy.ACTIVE]!==1 || m[0x1000]!==0x60 || m[sy.BG_SELECTED]!==0)
+ throw Error('First &PLAY failed native PSID2 INSTALL; error '+m[sy.ERRORCD]);
+if(machine.getOutput()!==0)throw Error('Successful &PLAY emitted console output');
 
 // Regression: &INFO must always re-enter the editable native hex prompts,
 // never silently return a cached metadata display after a previous &PLAY.
