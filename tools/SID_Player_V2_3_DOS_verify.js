@@ -24,7 +24,6 @@ for(const [name,lo,hi] of [
  ['AMP_HANDLER',0x8800,0x9300],
  ['AMP_INFO',0x8800,0x9300],
  ['AMP_PLAY_FIRST',0x8800,0x9300],
- ['AMP_SHOW_RANGE',0x8800,0x9300],
  ['AMP_SAVED_LINE',0x8800,0x9200],
  ['PAD_TO_IRQ',0x8800,0x9301],
  ['IRQ_HANDLER',0x9300,0x9301],
@@ -45,9 +44,9 @@ if(byteAt(sy.NATIVE_ENTRY+1)!==(sy.AMP_INSTALL&255) ||
 // Regression: &INFO must always re-enter the editable native hex prompts,
 // never silently return a cached metadata display after a previous &PLAY.
 const infoStart=sourceText.indexOf('\nAMP_INFO\n');
-const infoEnd=sourceText.indexOf('\nAMP_SHOW_RANGE\n',infoStart);
+const infoEnd=sourceText.indexOf('\nAMP_BACKUP_INPUT\n',infoStart);
 if(infoStart<0||infoEnd<infoStart)
- throw Error('Missing AMP_INFO or hex output labels');
+ throw Error('Missing AMP_INFO or input backup labels');
 const info=sourceText.slice(infoStart,infoEnd);
 if(!/AMP_INFO\s+JSR BG_STOP/.test(info) ||
    !/STA BG_REPLAY_READY/.test(info) ||
@@ -93,6 +92,50 @@ if(/JSR (AMP_SHOW_RANGE|PRINT_AX|NEWLINE)/.test(play) ||
 if(!/AMP_ASK_START\s+LDA #<START_TEXT[\s\S]*?JSR READ_HEX/.test(sourceText) ||
    !/ASK_LENGTH\s+LDA #<LENGTH_TEXT[\s\S]*?JSR READ_HEX/.test(sourceText))
  throw Error('Expected editable hexadecimal address and length prompts');
+// Regression: no header/banner/range/status printing for successful
+// &PLAY (including the first invocation before any &INFO).
+// STOP is a silent native IRQ teardown, not a status-reporting command.
+const nativeStart=sourceText.slice(
+ sourceText.indexOf('\nNATIVE_SETUP\n'),
+ sourceText.indexOf('\nASK_START\n')
+);
+const autoRange=sourceText.slice(
+ sourceText.indexOf('\nASK_START\n'),
+ sourceText.indexOf('\nAMP_ASK_START\n')
+);
+const playFirst=sourceText.slice(
+ sourceText.indexOf('\nAMP_PLAY_FIRST\n'),
+ sourceText.indexOf('\nAMP_SELECT_RESIDENT\n')
+);
+const display=sourceText.slice(
+ sourceText.indexOf('\nDEFAULT_OK\n'),
+ sourceText.indexOf('\nAMP_SELECT_SONG\n')
+);
+const stop=sourceText.slice(
+ sourceText.indexOf('\nBG_STOP\n'),
+ sourceText.indexOf('\nBG_STOP_IDLE\n')
+);
+if(nativeStart.includes('JSR PRINT_AX') || autoRange.includes('AMP_SHOW_RANGE') ||
+   playFirst.includes('AMP_SHOW_RANGE') || playFirst.includes('JSR PRINT_AX') ||
+   playFirst.includes('JSR NEWLINE') ||
+   sourceText.includes('READY_TEXT') ||
+   sourceText.includes('HELLO_TEXT') ||
+   sourceText.includes('PSID FILE INSPECTION') ||
+   sourceText.includes('SUBTUNES:') ||
+   !sourceText.includes("SONGS_TEXT    ASC '   TUNES: '"))
+ throw Error('Unexpected console output or incorrect compact &INFO text');
+if(!/LDA AMP_INFO_ONLY\s+BEQ AMP_SKIP_METADATA_PRINT/.test(display) ||
+   !/LDA AMP_INFO_ONLY\s+BEQ AMP_SKIP_TITLE_ECHO/.test(display) ||
+   !/LDA AMP_INFO_ONLY\s+BEQ AMP_SKIP_TITLE_NEWLINE/.test(display) ||
+   !/AMP_PLAY_INSTALL[\s\S]*?JMP INSTALL/.test(playFirst))
+ throw Error('&PLAY should parse silently, print metadata only for &INFO');
+if(stop.includes('JSR PRINT_AX') || stop.includes('JSR NEWLINE'))
+ throw Error('&STOP must not print status or a newline');
+if(sourceText.includes('AMP_AUTO_TEXT') ||
+   sourceText.includes('AMP_LENGTH_TEXT') ||
+   /LENGTH_ACCEPTED[\s\S]*?AMP_SHOW_RANGE/.test(sourceText))
+ throw Error('Redundant PSID range echo must not be printed');
+
 // Entry opcode must call BG_STOP before performing interactive editing.
 if(byteAt(sy.AMP_INFO)!==0x20 ||
    byteAt(sy.AMP_INFO+1)!==(sy.BG_STOP&255) ||

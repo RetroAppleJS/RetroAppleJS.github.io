@@ -46,8 +46,6 @@ NATIVE_INTERACTIVE
 NATIVE_OK   JMP INSTALL
 
 NATIVE_SETUP
-            ; No heading: &INFO begins directly with the editable hex input
-            ; and the first &PLAY must not print anything on success.
             ; Standard DOS 3.3/ProntoDOS binary metadata (48K system):
             ; $AA72: last BLOAD destination address, $AA60: byte length.
             ; Each 4-digit initial value is editable with BACKSPACE;
@@ -55,8 +53,8 @@ NATIVE_SETUP
 ASK_START
             LDA AMP_AUTO_RANGE
             BEQ AMP_ASK_START
-            ; &PLAY silently accepts the last DOS BLOAD range by default.
-            ; Validate as usual, without prompting or printing.
+            ; &PLAY silently uses the last DOS BLOAD range by default:
+            ; no prompts, no printed acknowledgement or extra newline.
             LDA DOS_BLOAD_ADDR
             STA FILEBASE
             LDA DOS_BLOAD_ADDR+1
@@ -98,7 +96,6 @@ LENGTH_ACCEPTED
             STA FILELEN
             LDA VALUE16+1
             STA FILELEN+1
-            JSR AMP_SHOW_RANGE
 CHECK_FILE
             ; Phase 2C: maximum 8 KiB raw PSID, staged at $6000-$7FFF.
             LDA FILEBASE+1
@@ -302,10 +299,11 @@ LONG_SKIP_29
             JMP INPUT_ERROR
 LONG_SKIP_30
 DEFAULT_OK
-            ; INFO displays compact V2.4 metadata. PLAY validates and
-            ; caches the same header without printing any text.
+            ; &INFO alone prints metadata; &PLAY parses and caches it
+            ; quietly, including when &PLAY is the first command used.
             LDA AMP_INFO_ONLY
-            BEQ TITLE_CAPTURE_BEGIN
+            BEQ AMP_SKIP_METADATA_PRINT
+            ; Compact 40-column presentation: version and tune count.
             LDA #<VERSION_TEXT
             LDX #>VERSION_TEXT
             JSR PRINT_AX
@@ -321,7 +319,7 @@ DEFAULT_OK
             LDA #<TITLE_TEXT
             LDX #>TITLE_TEXT
             JSR PRINT_AX
-TITLE_CAPTURE_BEGIN
+AMP_SKIP_METADATA_PRINT
             LDY #$16
             LDX #$00
 TITLE_LOOP
@@ -329,11 +327,11 @@ TITLE_LOOP
             STA AMP_TITLE,X
             BEQ TITLE_DONE
             LDA AMP_INFO_ONLY
-            BEQ TITLE_SKIP_ECHO
+            BEQ AMP_SKIP_TITLE_ECHO
             LDA AMP_TITLE,X
             ORA #$80
             JSR $FDED
-TITLE_SKIP_ECHO
+AMP_SKIP_TITLE_ECHO
             INY
             INX
             CPX #$1D           ; 29 characters fit after TITLE prefix
@@ -342,9 +340,9 @@ TITLE_DONE
             LDA #$00
             STA AMP_TITLE,X
             LDA AMP_INFO_ONLY
-            BEQ TITLE_END
+            BEQ AMP_SKIP_TITLE_NEWLINE
             JSR NEWLINE
-TITLE_END
+AMP_SKIP_TITLE_NEWLINE
             ; Keep the header default for bare &PLAY, but don't print it.
             LDA #$01
             STA AMP_META_VALID
@@ -951,9 +949,6 @@ SONGS_TEXT    ASC '   TUNES: '
               .BYTE $00
 TITLE_TEXT    ASC 'TITLE:    '
               .BYTE $00
-SELECT_TEXT   ASC 'SUBTUNE:  '
-              .BYTE $00
-
 CIA_TEXT      .BYTE $0D
               ASC 'UNSUPPORTED CIA TIMING'
               .BYTE $0D,$00
@@ -1710,9 +1705,9 @@ AMP_PLAY_PARSED
             JSR RESTORE_APPLE_ZP
             RTS
 AMP_PLAY_INSTALL
-            ; Successful &PLAY produces no console output.
-            JSR INSTALL
-            RTS
+            ; INSTALL handles the native INIT and IRQ setup. On success
+            ; &PLAY returns without printing even a single linefeed.
+            JMP INSTALL
 
 ; Explicit resident subtune: reuse tested speed bitmap and INIT logic.
 AMP_SELECT_RESIDENT
@@ -1762,24 +1757,6 @@ AMP_INFO
             PLP
             RTS
 
-AMP_SHOW_RANGE
-            LDA #<AMP_AUTO_TEXT
-            LDX #>AMP_AUTO_TEXT
-            JSR PRINT_AX
-            LDA FILEBASE+1
-            JSR $FDDA           ; Monitor PRBYTE (2 uppercase hex digits)
-            LDA FILEBASE
-            JSR $FDDA
-            LDA #<AMP_LENGTH_TEXT
-            LDX #>AMP_LENGTH_TEXT
-            JSR PRINT_AX
-            LDA FILELEN+1
-            JSR $FDDA
-            LDA FILELEN
-            JSR $FDDA
-            JSR NEWLINE
-            RTS
-
 AMP_BACKUP_INPUT
             LDX #$00
 AMP_BACKUP_LOOP
@@ -1813,10 +1790,6 @@ AMP_HELP_TEXT ASC 'APPLE ][ SID PLAYER V2.4'
               .BYTE $0D
               ASC '&INFO -> SONG INFO  &STOP -> STOP PLAY'
               .BYTE $0D,$00
-AMP_AUTO_TEXT ASC 'PSID START $'
-              .BYTE $00
-AMP_LENGTH_TEXT ASC '  LENGTH $'
-              .BYTE $00
 AMP_SAVED_LINE .RES $100,$00
 
 PAD_TO_IRQ

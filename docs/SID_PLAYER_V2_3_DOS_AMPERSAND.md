@@ -36,10 +36,10 @@ It **does not** use the unrelated `SID2MB.S` SREG/Mockingboard playback route.
 
 | Command | Behavior |
 |---|---|
-| `&INFO` | **Every time it is invoked**, starts immediately with editable 4-digit hexadecimal **PSID START** and **PSID LENGTH**, pre-filled from the last DOS BLOAD (no inspection heading). Return accepts each proposed value; Backspace edits it. After validation, prints `PSID:V2.4   TUNES: n` and the title, never a default-subtune line. It **stops any current playback** before inspecting the requested file, but does not start music. |
-| `&PLAY` | On first use without `&INFO`, **silently adopts** the last BLOAD's PSID address and length, validates the PSID header/range, and starts the header's default subtune **without printing a heading, range, title, version, or `PLAYING` message**. If music has already been initialized, silently advances to the next subtune (wrapping at the end). Validation errors can still print diagnostics. |
-| `&PLAY=2` | Same **silent** auto-acceptance and validation behavior when first used; plays explicit tune **2** (1-based). Accepts numeric **literals 1–256** within the file's actual tune count. Once the player is resident, changes tunes through its native IRQ-safe stop-and-replay path. |
-| `&STOP` | Stops background IRQ playback and silences SID outputs. Leaves the ampersand commands installed; subsequent `&PLAY` or `&PLAY=n` works without BRUN. |
+| `&INFO` | **Every time**, presents editable hexadecimal **PSID START** and **PSID LENGTH** pre-filled from the last DOS BLOAD. Return accepts or Backspace edits each value. After validation, displays `PSID:V2   TUNES: 3` (illustrative) and `TITLE: ...`. No introduction, redundant range echo, or default-subtune line. Stops any current playback before inspecting; never starts music. |
+| `&PLAY` | If no PSID was inspected with `&INFO`, silently adopts the last BLOAD's PSID address and length, validates the header/range, and starts its default subtune **without prompting, printing metadata/status, or emitting a linefeed**. Once initialized, advances to the next subtune, wrapping at the end. |
+| `&PLAY=2` | Likewise silent. Selects subtune **2** (1-based); accepts literal values **1–256** within the PSID's actual tune count. Uses the native IRQ-safe stop-and-replay path for resident tune changes. |
+| `&STOP` | Silently stops background IRQ playback and silences SID outputs **without status text or extra linefeed**. Leaves the commands installed for a subsequent `&PLAY` or `&PLAY=n`. |
 
 For a PSID previously inspected by `&INFO`, the first `&PLAY` uses that
 **confirmed** address range rather than replacing it with DOS metadata.
@@ -66,22 +66,21 @@ APPLE ][ SID PLAYER V2.4
 ]&INFO
 PSID START  ($HEX): 6000
 PSID LENGTH ($HEX): 1234
-PSID START $6000  LENGTH $1234
-PSID:V2.4   TUNES: 3
+PSID:V2   TUNES: 3
 TITLE:    EXAMPLE SONG
 
 ]&PLAY=2
-
 ]&STOP
 ]&PLAY
 ```
 
 **Alternative first command:** after the PSID BLOAD, just enter `&PLAY=2`.
-Its address-range acknowledgement is automatic, using `$AA72/$AA60`,
-but is **silent**: there is no range, metadata, or playback announcement.
-There are no editable prompts unless you explicitly request `&INFO`.
-`PSID:V2.4` is the player display label; the original PSID v1/v2 header
-version is still parsed and validated internally.
+It silently accepts the last DOS BLOAD address and length
+(`$AA72/$AA60`), validates them, and starts the requested subtune. No
+metadata, status text, or newlines are printed by either `&PLAY` or `&STOP`
+during normal operation. `&INFO` remains the only command that prints the
+editable range prompts and song metadata. Error messages may still be
+shown for invalid files or unsupported timing.
 
 ## Safety and memory
 
@@ -110,7 +109,7 @@ all key ampersand command entry symbols.
 
 Run `node tools/SID_Player_V2_3_DOS_verify.js`.
 
-**Remaining gate:** verify repeatable `&INFO` editing (before and after playback),
-auto-acknowledged first `&PLAY`, `&PLAY=2`, next/wrap, `&STOP`/resume,
-and IRQ coexistence in the RetroAppleJS emulator. Actual audio and
-Monitor keyboard interactions still require runtime testing.
+**Remaining gate:** verify the compact `&INFO` presentation and that
+successful `&PLAY`, `&PLAY=n`, and `&STOP` add no output, including after
+the previous tune stops or changes. The assembler/structural checks do not
+replace interactive emulator and audio tests.
