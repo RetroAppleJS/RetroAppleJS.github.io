@@ -78,7 +78,6 @@ function makeRunner(sourceText) {
     const calls = [];
     const elements = {
         EMU_pasteboardScriptEditor:{value:singleState(sourceText)},
-        EMU_pasteboardScriptState:{textContent:"—"},
         EMU_pasteboardScriptStatus:{textContent:"ready"},
         EMU_pasteboardScriptRun:{disabled:false},
         EMU_pasteboardScriptStop:{disabled:true},
@@ -498,7 +497,7 @@ test("Pasteboard upload/download and catalog swap replace example buttons", asyn
     assert.equal(picker.value,"");
     assert.equal(filename.value,"uploaded.js");
     assert.equal(nodes.EMU_pasteboardScriptMode,undefined);
-    assert.equal(nodes.EMU_pasteboardScriptState.textContent,"—");
+    assert.equal(nodes.EMU_pasteboardScriptState,undefined);
     assert.match(editor.value,/initialState=/);
 
     assert.equal(nodes.EMU_pasteboardScriptCatalogButton.onclick(),true);
