@@ -957,11 +957,10 @@ INVALID_TEXT  .BYTE $0D
               ASC 'INVALID/UNSUPPORTED PSID / MEM RANGE'
               .BYTE $0D,$00
 
-; Padding belongs in the assembly source, never injected by packaging tools.
-PAD_TO_CONTROLS
-            .RES $8800-PAD_TO_CONTROLS,$00
-
-; Direct, callable resident entry: once installed, no lower jump table needed.
+; The replay routine follows the parser immediately. BRUN at $8000
+; is the sole supported external entry; all internal calls use labels.
+; No fixed-address or zero-filled padding remains in the binary.
+PAD_TO_CONTROLS            ; marker for contiguous-layout verification
 BG_REPLAY
             PHP
             SEI
