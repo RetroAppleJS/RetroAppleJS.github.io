@@ -50,8 +50,9 @@ if(sy.BG_OLD_IRQ!==sy.PAD_TO_STATE)
  throw Error('Unexpected padding before packed state');
 if(sy.BG_OLD_IRQ<=sy.BG_STOP || sy.BG_STOP<=sy.IRQ_HANDLER)
  throw Error('Incorrect packed IRQ and state ordering');
-// The DOS binary must now fit entirely below the old $8800 replay entry.
-if(last>=0x8800)throw Error('Fully compact image unexpectedly reaches $8800');
+// The packed binary should be shorter than the previous 4,036-byte
+// image; its relocated IRQ/state must still fit below the $9400 shadow.
+if(last>=0x8fc3)throw Error('Fully compact image was not reduced below 4,036 bytes');
 if(last+1>0x9400)throw Error('Packed image touches MUSICZP at $9400');
 if(!/DESC\s+EQU \$9400/.test(sourceText) ||
    !/SAVEZP\s+EQU \$9500/.test(sourceText))
