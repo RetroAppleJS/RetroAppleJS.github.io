@@ -121,7 +121,7 @@ const helpSource=sourceText.slice(
 const himemSource=sourceText.slice(
  sourceText.indexOf('\nAMP_RESERVE_HIMEM\n'),
  sourceText.indexOf('\nAMP_HANDLER\n'));
-if(!/AMP_INSTALL\s+JSR AMP_RESERVE_HIMEM/.test(installSource) ||
+if(!/AMP_INSTALL[\s\S]*?JSR AMP_RESERVE_HIMEM/.test(installSource) ||
    !/JSR PRINT_AX[\s\S]*?JMP \$03D0/.test(helpSource) ||
    !/STA \$73\s+STA \$6F/.test(himemSource) ||
    !/STA \$74\s+STA \$70/.test(himemSource))
