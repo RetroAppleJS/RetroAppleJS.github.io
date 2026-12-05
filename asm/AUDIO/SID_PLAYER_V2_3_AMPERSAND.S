@@ -1725,6 +1725,8 @@ AMP_SELECT_VALID
 AMP_INFO
             LDA BG_REPLAY_READY
             BNE AMP_INFO_CACHED
+            ; Monitor GETLN overwrites Applesoft's $0200 input line.
+            JSR AMP_BUFFER_SAVE
             JSR SAVE_APPLE_ZP
             LDA #$00
             STA AMP_META_VALID
@@ -1735,6 +1737,7 @@ AMP_INFO
             LDA #$00
             STA AMP_INFO_MODE
             JSR RESTORE_APPLE_ZP
+            JSR AMP_BUFFER_RESTORE
             PLP
             RTS
 AMP_INFO_CACHED
@@ -1766,6 +1769,25 @@ AMP_INFO_CACHED
             STA VALUE16+1
             JSR PRINT_DECIMAL
             JSR NEWLINE
+            RTS
+
+; Scratch is only live before the native music executable is copied.
+; $5F00 belongs to HGR2, so the first &INFO may disturb that page.
+AMP_BUFFER_SAVE
+            LDX #$00
+AMP_BUFFER_SAVE_LOOP
+            LDA $0200,X
+            STA $5F00,X
+            INX
+            BNE AMP_BUFFER_SAVE_LOOP
+            RTS
+AMP_BUFFER_RESTORE
+            LDX #$00
+AMP_BUFFER_RESTORE_LOOP
+            LDA $5F00,X
+            STA $0200,X
+            INX
+            BNE AMP_BUFFER_RESTORE_LOOP
             RTS
 
 AMP_PREVIOUS .BYTE $60,$EA,$EA ; previous 3-byte vector, default RTS
