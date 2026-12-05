@@ -15,9 +15,8 @@
     // Same zlib/Deflate + Base64URL encoding used by index.html?asm=.
     var MAX_SCRIPT_BYTES = 65536, MAX_COMPRESSED_CHARS = 32768;
     var uriImportHandled = false;
-    var editorMode = "state";
-    var modeSources = { state: null, program: null };
-    var modeFilenames = { state: "Pasteboard_state.js", program: "Pasteboard_program.js" };
+    var editorFilename = "Pasteboard_state.js";
+    var lastStateName = "";
     var sourceCatalog = null;
     var catalogRequestId = 0;
     var CATALOG_ID = "pasteboardSourceCat", CATALOG_ROOT = "scripts/Pasteboard";
@@ -49,18 +48,6 @@
         "  }",
         "};"
     ].join("\n");
-    var DEFAULT_SCRIPT = [
-        "// PASTEBOARD SCRIPT — Ctrl/Cmd+Enter to run",
-        "// Start at the Apple II Applesoft BASIC ] prompt.",
-        "// Optional: await apple.script.hide(); // Reveal the Apple II screen",
-        "console.log('Typing PRINT 6*7 through PASTEBO...');",
-        "await apple.text.type('PRINT 6*7\\r');",
-        "console.log('Waiting for the computed result 42...');",
-        "console.log(await apple.text.waitFor('42', {timeout:10000}));",
-        "console.log(await apple.memory.dump(0x0400, 32));",
-        "// Optional: await apple.script.show(); // Restore the IDE"
-    ].join("\n");
-
     // The offline ProDOS demonstration runs in State Machine mode.
     var PRODOS_STATE_SCRIPT = [
         "// ProDOS 8 offline boot: frame-driven State Machine (DISKII S6,D1).",
@@ -238,7 +225,7 @@
             throw new Error("Browser URL APIs are unavailable.");
         var url = new g.URL(g.location.href);
         url.searchParams.set("pscript", encodeCompressedScript(editor.value));
-        url.searchParams.set("pscriptMode", editorMode);
+        url.searchParams.set("pscriptMode", "state");
         return url.toString();
     }
 
@@ -277,14 +264,13 @@
         {
             var source = decodeCompressedScript(params.get("pscript"));
             makePopup();
-            // Old ?pscript= links were always Program scripts. New links
-            // include pscriptMode; keep existing shared links compatible.
-            var incoming = params.get("pscriptMode") || "program";
-            if (incoming !== "state" && incoming !== "program")
-                throw new Error("Invalid pscriptMode (expected state or program).");
-            setMode(incoming);
+            // Legacy Program URLs remain readable as source, never as an execution mode.
+            var incoming = params.get("pscriptMode");
+            if (incoming && incoming !== "state" && incoming !== "program")
+                throw new Error("Invalid pscriptMode.");
             el("EMU_pasteboardScriptEditor").value = source;
-            modeSources[incoming] = source;
+            if (incoming === "program" || !hasStateDeclaration(source))
+                log("Legacy source loaded; convert it to a state machine before RUN.", "warn");
             open();
             log("Imported compressed script from ?pscript= (not executed).", "info");
             return true;
@@ -666,17 +652,25 @@
             }
         }
     }
+    function refreshStateIndicator()
+    {
+        var node = el("EMU_pasteboardScriptState");
+        if (!node) return;
+        var name = currentRun ? currentRun.stateName : lastStateName;
+        var display = name || "—";
+        if (node.textContent !== display) node.textContent = display;
+        node.title = name ? name : "No state executed";
+    }
     function setStatus(value)
     {
         var node = el("EMU_pasteboardScriptStatus");
         if (node) node.textContent = value;
+        refreshStateIndicator();
         var runButton = el("EMU_pasteboardScriptRun");
         var stopButton = el("EMU_pasteboardScriptStop");
         if (runButton) runButton.disabled = !!currentRun ||
             el("EMU_pasteboardScriptCatalog")?.hidden === false;
         if (stopButton) stopButton.disabled = !currentRun;
-        var modeControl = el("EMU_pasteboardScriptMode");
-        if (modeControl) modeControl.disabled = !!currentRun;
         var uploadButton = el("EMU_pasteboardScriptUpload");
         var catalogButton = el("EMU_pasteboardScriptCatalogButton");
         if (uploadButton) uploadButton.disabled = !!currentRun;
@@ -684,7 +678,7 @@
         var pauseButton = el("EMU_pasteboardScriptPause");
         if (pauseButton)
         {
-            var st = currentRun, enabled = !!(st && st.mode === "state");
+            var st = currentRun, enabled = !!st;
             pauseButton.disabled = !enabled;
             pauseButton.textContent = enabled && st.paused ? "▶ RESUME" : "Ⅱ PAUSE";
             pauseButton.setAttribute("aria-pressed", String(!!(enabled && st.paused)));
@@ -709,6 +703,7 @@
         var state = currentRun;
         if (!state) return false;
         state.cancelled = true;
+        lastStateName = state.stateName || "";
         currentRun = null;
         // A failed state machine has no finally block. Restore host UI/CPU
         // changes on STOP *or* ERROR (including state timeouts), before
@@ -768,7 +763,7 @@
     function pauseOrResume()
     {
         var state = currentRun;
-        if (!state || state.mode !== "state" || state.cancelled) return false;
+        if (!state || state.cancelled) return false;
         var now = Date.now();
         if (!state.paused)
         {
@@ -1133,12 +1128,12 @@
     }
 
 
-    // Editor source and filename are kept separately for each execution mode.
+    // Editor source and filename persist for the lifetime of the popup.
     function sourceFilename(value)
     {
         var name = String(value || "").trim().split(/[\\/]/).pop()
             .replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 128);
-        if (!name || name === "." || name === "..") name = "Pasteboard_" + editorMode + ".js";
+        if (!name || name === "." || name === "..") name = "Pasteboard_state.js";
         if (!/\.(?:js|txt)$/i.test(name)) name += ".js";
         return name;
     }
@@ -1146,17 +1141,15 @@
     function getSourceFilename()
     {
         var input = el("EMU_pasteboardScriptFileName");
-        var name = sourceFilename(input ? input.value : modeFilenames[editorMode]);
-        modeFilenames[editorMode] = name;
+        var name = sourceFilename(input ? input.value : editorFilename);
+        editorFilename = name;
         if (input) input.value = name;
         return name;
     }
 
-    function detectSourceMode(source)
+    function hasStateDeclaration(source)
     {
-        return /\b(?:const|let|var)\s+initialState\s*=/.test(source) &&
-            /\b(?:const|let|var)\s+states\s*=/.test(source)
-            ? "state" : "program";
+        return /\b(?:const|let|var)\s+states\s*=/.test(source);
     }
 
     // Loading a local/catalog source never executes it.
@@ -1166,17 +1159,16 @@
         var editor = el("EMU_pasteboardScriptEditor");
         if (!editor) return false;
         if (typeof (source) !== "string") throw new TypeError("Source must be text.");
-        var mode = detectSourceMode(source);
-        if (editorMode !== mode) setMode(mode);
         editor.value = source;
-        modeSources[editorMode] = source;
-        modeFilenames[editorMode] = sourceFilename(name);
+        editorFilename = sourceFilename(name);
         var filenameInput = el("EMU_pasteboardScriptFileName");
-        if (filenameInput) filenameInput.value = modeFilenames[editorMode];
+        if (filenameInput) filenameInput.value = editorFilename;
         if (sourceCatalog && el("EMU_pasteboardScriptCatalog")?.hidden === false)
             g.oCOM.CATALOG.close(CATALOG_ID);
         editor.focus();
-        log("Loaded " + modeFilenames[editorMode] + " in " + (mode === "state" ? "State Machine" : "Program") + " mode (not executed).", "info");
+        log("Loaded " + editorFilename + " (not executed).", "info");
+        if (!hasStateDeclaration(source))
+            log("Legacy source loaded; convert it to a state machine before RUN.", "warn");
         return true;
     }
 
@@ -1232,7 +1224,7 @@
         if (runButton) runButton.disabled = !!show || !!currentRun;
         var title = el("EMU_pasteboardScriptEditorTitle");
         if (title) title.textContent = show ? "Source Code Catalog" : "JavaScript IDE";
-        var label = el("EMU_pasteboardScriptModeLabel");
+        var label = el("EMU_pasteboardScriptStateLabel");
         if (label) label.hidden = !!show;
         var button = el("EMU_pasteboardScriptCatalogButton");
         if (button)
@@ -1324,35 +1316,12 @@
         return opened;
     }
 
-    function setMode(nextMode)
-    {
-        if (nextMode !== "state" && nextMode !== "program")
-            throw new RangeError("Unsupported script execution mode.");
-        var editor = el("EMU_pasteboardScriptEditor");
-        var selector = el("EMU_pasteboardScriptMode");
-        if (currentRun)
-        {
-            if (selector) selector.value = editorMode;
-            return false;
-        }
-        if (editor) modeSources[editorMode] = editor.value;
-        var nameInput = el("EMU_pasteboardScriptFileName");
-        if (nameInput) modeFilenames[editorMode] = sourceFilename(nameInput.value);
-        editorMode = nextMode;
-        if (editor)
-        {
-            if (modeSources[nextMode] === null)
-                modeSources[nextMode] = nextMode === "state" ?
-                    DEFAULT_STATE_SCRIPT : DEFAULT_SCRIPT;
-            editor.value = modeSources[nextMode];
-        }
-        if (selector) selector.value = nextMode;
-        if (nameInput) nameInput.value = modeFilenames[nextMode];
-        return true;
-    }
-
     function compileStateMachine(source, api, data)
     {
+        // Reject ordinary one-shot macros before evaluating their top-level code.
+        // State machine sources are trusted JavaScript, not a sandbox.
+        if (!hasStateDeclaration(source))
+            throw new TypeError("State machine script must define an object named states (const, let or var).");
         var compiled = new Function("apple", "console", "print", "data",
             '"use strict";\n' + source + '\nreturn {' +
             ' initialState: typeof initialState==="undefined" ? "start" : initialState,' +
@@ -1383,7 +1352,7 @@
     function onFrame()
     {
         var state = currentRun;
-        if (!state || state.mode !== "state" || state.cancelled || state.paused)
+        if (!state || state.cancelled || state.paused)
             return false;
         var now = clockNow(state);
         // This is evaluated even when the previous async handler is pending.
@@ -1448,6 +1417,7 @@
                 state.stateEnteredAt = clockNow(state);
                 state.stateFrame = 0;
                 state.context.state = next;
+                refreshStateIndicator();
             }
         }).catch(function (error)
         {
@@ -1465,92 +1435,52 @@
     {
         if (currentRun) return false;
         var editor = el("EMU_pasteboardScriptEditor");
-        if (!editor) return false;
-        var mode = el("EMU_pasteboardScriptMode");
-        var selected = mode ? mode.value : editorMode;
-        if (selected !== "program" && selected !== "state")
-            selected = editorMode;
-        editorMode = selected;
-        modeSources[editorMode] = editor.value;
-        var fn;
-        try
-        {
-            if (selected === "program")
-            {
-                var AsyncFunction = Object.getPrototypeOf(async function () { }).constructor;
-                fn = new AsyncFunction("apple", "console", "print",
-                    '"use strict";\n' + editor.value);
-            }
-        } catch (error)
-        {
-            setStatus("error");
-            log("ERROR " + formatScriptError(error), "error");
-            return false;
-        }
-
+        if (!editor || el("EMU_pasteboardScriptCatalog")?.hidden === false) return false;
+        lastStateName = "";
         var state = {
             id: ++generation, cancelled: false, waits: new Set(),
             pauseWaiters: new Set(), paused: false, pauseStartedAt: null, pausedTotalMs: 0,
-            mode: selected, startedAt: Date.now(), data: {}
+            startedAt: Date.now(), data: {}
         };
         currentRun = state;
         var api = makeAPI(state);
-        if (selected === "state")
+        try
         {
-            try
-            {
-                var config = compileStateMachine(editor.value, api, state.data);
-                state.states = config.states;
-                state.stateName = config.initialState;
-                state.stateEnteredAt = clockNow(state);
-                state.stateTimeoutMs = config.stateTimeoutMs;
-                state.traceFrames = config.traceFrames;
-                state.transitions = 0;
-                state.frame = 0;
-                state.stateFrame = 0;
-                state.skippedFrames = 0;
-                state.busy = false;
-                // Stable context and stable data object for this entire run.
-                // State handlers may freely update data, including Maps,
-                // arrays, nested objects and custom process variables.
-                state.context = {
-                    apple: api.apple,
-                    console: api.console,
-                    print: api.print,
-                    data: state.data,
-                    state: state.stateName,
-                    frame: 0,
-                    stateFrame: 0,
-                    elapsedMs: 0,
-                    stateElapsedMs: 0
-                };
-            } catch (error)
-            {
-                currentRun = null;
-                state.cancelled = true;
-                setStatus("error");
-                log("ERROR [SM] " + formatScriptError(error), "error");
-                return false;
-            }
-            setStatus("running");
-            log("▶ State machine started: " + state.stateName + " (frame-driven)", "command");
-            return true;
+            var config = compileStateMachine(editor.value, api, state.data);
+            state.states = config.states;
+            state.stateName = config.initialState;
+            state.stateEnteredAt = clockNow(state);
+            state.stateTimeoutMs = config.stateTimeoutMs;
+            state.traceFrames = config.traceFrames;
+            state.transitions = 0;
+            state.frame = 0;
+            state.stateFrame = 0;
+            state.skippedFrames = 0;
+            state.busy = false;
+            // Stable context and stable data object for this entire run.
+            // State handlers may freely update data, including Maps,
+            // arrays, nested objects and custom process variables.
+            state.context = {
+                apple: api.apple,
+                console: api.console,
+                print: api.print,
+                data: state.data,
+                state: state.stateName,
+                frame: 0,
+                stateFrame: 0,
+                elapsedMs: 0,
+                stateElapsedMs: 0
+            };
+        } catch (error)
+        {
+            currentRun = null;
+            state.cancelled = true;
+            setStatus("error");
+            log("ERROR [SM] " + formatScriptError(error), "error");
+            return false;
         }
-
         setStatus("running");
-        log("▶ Running script", "command");
-        Promise.resolve().then(function ()
-        {
-            checkRun(state);
-            return fn(api.apple, api.console, api.print);
-        }).then(function ()
-        {
-            if (currentRun === state) finish("ready", "✓ Script completed.", "result");
-        }).catch(function (error)
-        {
-            if (currentRun !== state) return;
-            finish("error", "ERROR " + formatScriptError(error), "error");
-        });
+        log("▶ State machine started: " + state.stateName + " (frame-driven)", "command");
         return true;
     }
     function clearConsole()
@@ -1595,12 +1525,7 @@
             '    <div class="DBG_testbenchSection">',
             '      <div class="DBG_testbenchSectionHeader"><span id="EMU_pasteboardScriptEditorTitle">JavaScript IDE</span>',
             '        <input id="EMU_pasteboardScriptFileName" aria-label="Source filename" spellcheck="false" value="Pasteboard_state.js" title="Source filename" type="text">',
-            '        <label id="EMU_pasteboardScriptModeLabel" class="EMU_pasteboardScriptModeLabel" for="EMU_pasteboardScriptMode">Mode',
-            '          <select id="EMU_pasteboardScriptMode" aria-label="Script execution mode">',
-            '            <option value="state">State Machine</option>',
-            '            <option value="program">Program</option>',
-            '          </select>',
-            '        </label></div>',
+            '        <span id="EMU_pasteboardScriptStateLabel" class="EMU_pasteboardScriptStateLabel">State: <output id="EMU_pasteboardScriptState" aria-label="Current or last script state" aria-live="polite">—</output></span></div>',
             '      <textarea id="EMU_pasteboardScriptEditor" spellcheck="false" aria-label="Pasteboard JavaScript editor"></textarea>',
             '      <div id="EMU_pasteboardScriptCatalog" class="EMU_pasteboardScriptCatalog" aria-label="Pasteboard source code catalog" hidden></div>',
             '      <div class="EMU_pasteboardScriptActions">',
@@ -1630,23 +1555,12 @@
         (D.body || D.documentElement).appendChild(p);
 
         var editor = el("EMU_pasteboardScriptEditor");
-        if (modeSources.state === null) modeSources.state = DEFAULT_STATE_SCRIPT;
-        if (modeSources.program === null) modeSources.program = DEFAULT_SCRIPT;
-        editor.value = modeSources[editorMode];
+        editor.value = DEFAULT_STATE_SCRIPT;
         var filenameInput = el("EMU_pasteboardScriptFileName");
         if (filenameInput)
         {
-            filenameInput.value = modeFilenames[editorMode];
+            filenameInput.value = editorFilename;
             filenameInput.addEventListener("change", getSourceFilename);
-        }
-        var selector = el("EMU_pasteboardScriptMode");
-        if (selector)
-        {
-            selector.value = editorMode;
-            selector.addEventListener("change", function ()
-            {
-                setMode(selector.value);
-            });
         }
         editor.addEventListener("keydown", function (ev)
         {
@@ -1757,13 +1671,13 @@
         return true;
     }
     g.EMU_PASTEBOARD_SCRIPT = {
-        ui: { init: init, open: open, close: close, toggle: toggle, position: position, setMode: setMode },
+        ui: { init: init, open: open, close: close, toggle: toggle, position: position },
         run: run, stop: stop, pause: pauseOrResume, onFrame: onFrame,
         stateMachine: {
             inspect: function ()
             {
                 var state = currentRun;
-                if (!state || state.mode !== "state") return null;
+                if (!state) return null;
                 return {
                     state: state.stateName,
                     paused: !!state.paused,
