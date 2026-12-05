@@ -6,8 +6,9 @@
 ; targets (printed by the assembler); there is NO $1C00 jump table.
 ; Load the raw PSID via DOS 3.3 BLOAD before starting this player.
 ; After STOP, BG_REPLAY re-executes the saved original INIT from resident RAM.
-; DOS-safe single-load player image starts $8000, continues through $93xx,
-; with explicit zero padding produced by the assembler itself.
+; DOS-safe single-load player begins at $8000 with BG_REPLAY at its
+; established $8800 entry. The IRQ service and state now follow the
+; ampersand code tightly; no artificial $9300/$93E0 gap is emitted.
 ; The parser at $8000 is never overwritten by permitted music targets.
 ; The music ZP shadow is $9400, foreground backup $9500.
 ; $9400 is the native descriptor BEFORE INIT, then becomes the C64
@@ -1363,7 +1364,7 @@ TMR_HIGH     EQU $C0C9
 TMR_CTRL     EQU $C0CA
 TMR_ACK      EQU $C0CB
 MUSICZP      EQU $9400
-IRQ_HANDLER_ADDR EQU $9300
+IRQ_HANDLER_ADDR EQU IRQ_HANDLER    ; resolved by assembler after packing
 ; Preserve the selected PSID tune count and 32-bit speed bitmap before
 ; the native parser is overwritten by the original executable. The bitmap
 ; allows subtune changes without reloading or re-parsing PSID headers.
@@ -1792,9 +1793,8 @@ AMP_HELP_TEXT ASC 'APPLE ][ SID PLAYER V2.4'
               .BYTE $0D,$00
 AMP_SAVED_LINE .RES $100,$00
 
-PAD_TO_IRQ
-            .RES $9300-PAD_TO_IRQ,$00
-
+PAD_TO_IRQ                     ; marker for layout validation
+; Packed IRQ: IRQLOC points to the label, no fixed $9300 address needed.
 IRQ_HANDLER
             TXA
             PHA
@@ -1891,11 +1891,9 @@ BG_STOP_IDLE
             PLP
             RTS
 
-; Explicit fixed state block; verify assembled handler stays below it.
-
+; Packed IRQ state directly follows BG_STOP; all accesses are label-based.
+; MUSICZP $9400 and SAVEZP $9500 remain absolutely unchanged.
 PAD_TO_STATE
-            .RES $93E0-PAD_TO_STATE,$00
-
 BG_OLD_IRQ       .BYTE $00,$00
 IRQ_INDEX_SAVED  .BYTE $00
 IRQ_SAVED_A      .BYTE $00
