@@ -14,7 +14,6 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
 function fixture(script) {
     const elements={
-        EMU_pasteboardScriptState:{textContent:"—"},
         EMU_pasteboardScriptEditor:{value:script},
         EMU_pasteboardScriptStatus:{textContent:"ready"},
         EMU_pasteboardScriptRun:{disabled:false},
@@ -246,24 +245,23 @@ test("STOP while paused cancels pending actions and next RUN starts fresh",async
     f.api.stop();
 });
 
-test("live state indicator follows transitions, pause, completion and restart",async()=>{
+test("console traces states, pause, completion and restart",async()=>{
     const f=fixture("const states={start:()=> 'next',next:()=>({done:true})};");
-    const indicator=f.elements.EMU_pasteboardScriptState;
-    assert.equal(indicator.textContent,"—");
     assert.equal(f.api.run(),true);
-    assert.equal(indicator.textContent,"start");
+    assert.match(f.output,/State machine started: start/);
     f.api.onFrame();await flush();
-    assert.equal(indicator.textContent,"next");
+    assert.match(f.output,/start → next/);
     f.api.pause();
-    assert.equal(indicator.textContent,"next");
+    assert.match(f.output,/\[SM\] PAUSE next/);
     assert.equal(f.elements.EMU_pasteboardScriptStatus.textContent,"paused");
     f.api.pause();f.api.onFrame();await flush();
-    assert.equal(indicator.textContent,"next");
+    assert.match(f.output,/\[SM\] RESUME next/);
+    assert.match(f.output,/COMPLETE state=next/);
     assert.equal(f.elements.EMU_pasteboardScriptStatus.textContent,"ready");
     f.api.run();
-    assert.equal(indicator.textContent,"start");
+    assert.equal(f.api.stateMachine.inspect().state,"start");
     f.api.stop();
-    assert.equal(indicator.textContent,"start");
+    assert.equal(f.elements.EMU_pasteboardScriptStatus.textContent,"stopped");
 });
 
 test("STOP while paused restores CPU speed and Script popup after state-machine boot",async()=>{
