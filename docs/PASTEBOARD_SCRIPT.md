@@ -216,6 +216,26 @@ transfer; it does *not* guarantee that the guest program has already consumed
 every character. Synchronize a demonstration by waiting for a visible prompt
 or other observable state.
 
+### Wrapping existing one-shot macros
+
+Existing async API snippets can be migrated into a single state handler.
+For example:
+
+```javascript
+const initialState = "start";
+const states = {
+  start: async ({ apple, console, data }) => {
+    await apple.text.type('PRINT "HELLO"\r');
+    console.log(await apple.text.waitFor("HELLO", {timeout: 10000}));
+    return {done: true};
+  }
+};
+```
+
+The following API snippets belong inside an async state handler; they are
+not standalone executable Program scripts. A multi-state script can return
+another state name instead of `{done:true}` to continue on the next frame.
+
 ### Example: type and inspect
 
 ```javascript
