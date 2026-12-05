@@ -160,7 +160,8 @@ increases the DOS **file** length by 512 bytes, but does **not** add
 | Packed IRQ and state, fixed replay | 4,036 | `$8000–$8FC3` |
 | Fully packed, pre-relocation | **3,850** | **`$8000–$8F09`**, shadows separately at `$9400/$9500` |
 | Right-aligned below ProntoDOS (original) | 4,362 | `$84F6–$95FF`, including both 256-byte shadows |
-| **BRUN/HIMEM-protected revision** | **4,399** | **`$84D1–$95FF`**, including both shadows |
+| BRUN/HIMEM-protected revision | 4,408 | `$84C8–$95FF`, including both shadows |
+| **Slot-4-specific detection revision** | **4,399** | **`$84D1–$95FF`**, including both shadows |
 
 The core executable/data portion is now **3,887 bytes**, including the protected BRUN startup. The DOS
 binary is now **4,399 bytes** because it contains the two shadow
