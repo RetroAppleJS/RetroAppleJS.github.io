@@ -1,0 +1,52 @@
+'use strict';
+// Compiles the actual DOS-native ampersand player through ASM_core.js.
+// The assembler must emit every byte from $8000 to end, including .RES padding.
+const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const root=path.resolve(__dirname,'..');
+const source=path.join(root,'asm/AUDIO/SID_PLAYER_V2_3_DOS_AMPERSAND.S');
+const core=path.join(root,'res/ASM_core.js');
+const context=vm.createContext({console});
+vm.runInContext(fs.readFileSync(core,'utf8'),context,{filename:core});
+const a=new context.ASM({dialect:'raJS'}).assemble(fs.readFileSync(source,'utf8'));
+if(a.errors.length)throw Error('Assembler errors:\n'+a.errors.map(e=>e.err||JSON.stringify(e)).join('\n'));
+if(!a.bytes.length)throw Error('No assembled bytes');
+let last=0x7fff;
+for(const b of a.bytes){
+ if(b.pc!==last+1)throw Error('Gap / overlap / out-of-order assembly at $'+b.pc.toString(16));
+ if(b.pc<0x8000||b.pc>=0x9400)throw Error('Out-of-bounds player byte $'+b.pc.toString(16));
+ last=b.pc;
+}
+const sy=a.symtab;
+for(const [name,lo,hi] of [
+ ['NATIVE_ENTRY',0x8000,0x8001],
+ ['AMP_INSTALL',0x8800,0x9300],
+ ['AMP_HANDLER',0x8800,0x9300],
+ ['AMP_INFO',0x8800,0x9300],
+ ['AMP_PLAY_FIRST',0x8800,0x9300],
+ ['AMP_SHOW_RANGE',0x8800,0x9300],
+ ['AMP_SAVED_LINE',0x8800,0x9200],
+ ['PAD_TO_IRQ',0x8800,0x9301],
+ ['IRQ_HANDLER',0x9300,0x9301],
+ ['BG_STOP',0x9300,0x93e0],
+ ['BG_OLD_IRQ',0x93e0,0x9400]
+]){
+ const n=sy[name];
+ if(!Number.isInteger(n)||n<lo||n>=hi)
+  throw Error('Unsafe or missing '+name+': $'+n?.toString(16));
+}
+if(sy.AMP_SAVED_LINE+256>0x9300)throw Error('Input backup overlaps IRQ');
+const byteAt=p=>a.bytes[p-0x8000]?.val;
+if(byteAt(0x8000)!==0x4c)throw Error('BRUN must JMP AMP_INSTALL');
+if(byteAt(sy.NATIVE_ENTRY+1)!==(sy.AMP_INSTALL&255) ||
+   byteAt(sy.NATIVE_ENTRY+2)!==(sy.AMP_INSTALL>>8))
+ throw Error('BRUN jump target wrong');
+console.log(JSON.stringify({
+ status:'pass',origin:'$8000',end:'$'+last.toString(16),
+ length:a.bytes.length,hookEntry:'$'+sy.AMP_HANDLER.toString(16),
+ firstInfo:'$'+sy.AMP_INFO.toString(16),
+ firstPlay:'$'+sy.AMP_PLAY_FIRST.toString(16),
+ backup:'$'+sy.AMP_SAVED_LINE.toString(16),
+ reservedBackupBytes:256,
+ install:'$'+sy.AMP_INSTALL.toString(16),
+ irq:'$'+sy.IRQ_HANDLER.toString(16)
+},null,2));
