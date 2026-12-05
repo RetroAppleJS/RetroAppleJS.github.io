@@ -70,11 +70,15 @@ test("host adapter reuses reset/reboot and pause/resume controls", () => {
 });
 
 
+function singleState(sourceText) {
+    return "const states={start:async ({apple,console,print})=>{\n"+sourceText+"\nreturn {done:true};}};";
+}
+
 function makeRunner(sourceText) {
     const calls = [];
     const elements = {
-        EMU_pasteboardScriptEditor:{value:sourceText},
-        EMU_pasteboardScriptMode:{value:"program",disabled:false},
+        EMU_pasteboardScriptEditor:{value:singleState(sourceText)},
+        EMU_pasteboardScriptState:{textContent:"—"},
         EMU_pasteboardScriptStatus:{textContent:"ready"},
         EMU_pasteboardScriptRun:{disabled:false},
         EMU_pasteboardScriptStop:{disabled:true},
@@ -136,6 +140,7 @@ test("page-context async macro executes text/memory/timers without Worker", asyn
     ].join("\n");
     const run = makeRunner(code);
     assert.equal(run.api.run(),true);
+    assert.equal(run.api.onFrame(),true);
     assert.equal(run.elements.EMU_pasteboardScriptRun.disabled,true);
     await flushRunner();
     assert.equal(run.elements.EMU_pasteboardScriptStatus.textContent,"ready");
@@ -143,7 +148,7 @@ test("page-context async macro executes text/memory/timers without Worker", asyn
     assert.ok(run.calls.some(x=>x[0]==="type" && x[1]==="CATALOG\r"));
     assert.ok(run.calls.some(x=>x[0]==="memory" && x[1]===0x0400 && x[2]===0x0401));
     assert.match(run.elements.EMU_pasteboardScriptConsoleFallback.value,/PASS memory capture/);
-    assert.match(run.elements.EMU_pasteboardScriptConsoleFallback.value,/Script completed/);
+    assert.match(run.elements.EMU_pasteboardScriptConsoleFallback.value,/State machine completed/);
 });
 
 test("macro hide/show keeps executing and does not affect emulator run state", async () => {
@@ -155,6 +160,7 @@ test("macro hide/show keeps executing and does not affect emulator run state", a
         'console.log("Back in editor");'
     ].join("\n"));
     assert.equal(run.api.run(),true);
+    assert.equal(run.api.onFrame(),true);
     await flushRunner();
     assert.equal(run.elements.EMU_pasteboardScriptStatus.textContent,"ready");
     assert.equal(run.elements.EMU_pasteboardScriptPopup.hidden,false);
@@ -167,11 +173,13 @@ test("macro hide/show keeps executing and does not affect emulator run state", a
 test("STOP cooperatively interrupts pending waits and future actions", async () => {
     const run = makeRunner('await apple.wait(60000); await apple.text.type("SHOULD-NOT-RUN");');
     assert.equal(run.api.run(),true);
+    assert.equal(run.api.onFrame(),true);
     await new Promise(resolve=>setTimeout(resolve,5));
     assert.equal(run.api.stop(),true);
     assert.equal(run.elements.EMU_pasteboardScriptStatus.textContent,"stopped");
-    run.elements.EMU_pasteboardScriptEditor.value='await apple.text.type("AFTER-STOP");';
+    run.elements.EMU_pasteboardScriptEditor.value=singleState('await apple.text.type("AFTER-STOP");');
     assert.equal(run.api.run(),true);
+    assert.equal(run.api.onFrame(),true);
     await flushRunner();
     assert.equal(run.elements.EMU_pasteboardScriptStatus.textContent,"ready");
     assert.equal(run.calls.some(x=>x[1]==="SHOULD-NOT-RUN"),false);
@@ -181,11 +189,13 @@ test("STOP cooperatively interrupts pending waits and future actions", async () 
 test("synchronous errors report their stack and allow a new run", async () => {
     const run=makeRunner('apple.assert(false,"expected failure");');
     assert.equal(run.api.run(),true);
+    assert.equal(run.api.onFrame(),true);
     await flushRunner();
     assert.equal(run.elements.EMU_pasteboardScriptStatus.textContent,"error");
     assert.match(run.elements.EMU_pasteboardScriptConsoleFallback.value,/Assertion failed/);
-    run.elements.EMU_pasteboardScriptEditor.value="await apple.wait(-1);";
+    run.elements.EMU_pasteboardScriptEditor.value=singleState("await apple.wait(-1);");
     run.api.run();
+    run.api.onFrame();
     await flushRunner();
     assert.match(run.elements.EMU_pasteboardScriptConsoleFallback.value,/Wait duration/);
 });
@@ -193,7 +203,8 @@ test("synchronous errors report their stack and allow a new run", async () => {
 test("no Worker is constructed or loaded and source editor uses page context", () => {
     assert.doesNotMatch(hostSource,/new\s+(?:g\.)?Worker\s*\(/);
     assert.doesNotMatch(hostSource,/EMU_pasteboard_script_worker/);
-    assert.match(hostSource,/new AsyncFunction\(/);
+    assert.doesNotMatch(hostSource,/new AsyncFunction\(/);
+    assert.match(hostSource,/new Function\(/);
     assert.equal(fs.existsSync(path.join(ROOT,"res/EMU_pasteboard_script_worker.js")),false);
 });
 
@@ -351,26 +362,17 @@ test("Pasteboard companion must retain absolute document positioning", () => {
 });
 
 
-test("bundled starter macro sends a real BASIC command, not just a console hint", async () => {
-    const found=hostSource.match(/var DEFAULT_SCRIPT = (\[[\s\S]*?\]\.join\("\\n"\));/);
-    assert.ok(found,"Starter macro source is present");
+test("bundled starter state machine sends a real BASIC command", async () => {
+    const found=hostSource.match(/var DEFAULT_STATE_SCRIPT = (\[[\s\S]*?\]\.join\("\\n"\));/);
+    assert.ok(found);
     const script=vm.runInNewContext(found[1]);
-    const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
-    const fn=new AsyncFunction("apple","console","print",script);
-    const typed=[],captured=[];
-    const apple={
-        text:{
-            async type(text) {typed.push(text);return true;},
-            async waitFor(phrase,options) {
-                captured.push({phrase,timeout:options.timeout});
-                return "42";
-            }
-        },
-        memory:{async dump() {return "$0400  A0";}}
-    };
-    await fn(apple,{log(){}},()=>{});
-    assert.deepEqual(typed,["PRINT 6*7\r"]);
-    assert.deepEqual(captured,[{phrase:"42",timeout:10000}]);
+    const config=new Function(script+"\nreturn {states,initialState};")();
+    const typed=[];
+    const context={apple:{text:{async capture(){return "]";},async type(text){typed.push(text);}}},data:{}};
+    const next=await config.states[config.initialState](context);
+    assert.equal(next,"type");
+    assert.equal(await config.states[next](context),"verify");
+    assert.deepEqual(typed,['PRINT "HELLO WORLD"\r']);
 });
 
 test("real PasteBoard routes scripted text to the active A2KBD device", () => {
@@ -495,7 +497,8 @@ test("Pasteboard upload/download and catalog swap replace example buttons", asyn
     assert.equal(await picker.listeners.change(),true);
     assert.equal(picker.value,"");
     assert.equal(filename.value,"uploaded.js");
-    assert.equal(nodes.EMU_pasteboardScriptMode.value,"state");
+    assert.equal(nodes.EMU_pasteboardScriptMode,undefined);
+    assert.equal(nodes.EMU_pasteboardScriptState.textContent,"—");
     assert.match(editor.value,/initialState=/);
 
     assert.equal(nodes.EMU_pasteboardScriptCatalogButton.onclick(),true);
@@ -517,7 +520,8 @@ test("Pasteboard upload/download and catalog swap replace example buttons", asyn
     assert.equal(catalog.hidden,true);
     assert.equal(nodes.EMU_pasteboardScriptRun.disabled,false);
     assert.equal(filename.value,"catalog.js");
-    assert.equal(nodes.EMU_pasteboardScriptMode.value,"program");
+    assert.equal(nodes.EMU_pasteboardScriptMode,undefined);
+    assert.equal(script.run(),false); // legacy source cannot execute
     assert.match(editor.value,/catalog loaded but not executed/);
     assert.ok(trace.some(x=>x[0]==="catalog-open"));
     assert.doesNotMatch(hostSource,/\bif\s*\(\s*worker\s*\)/);
@@ -531,6 +535,7 @@ test("Safari-style message-free stack still shows exception name and reason", as
         'throw error;'
     );
     assert.equal(runner.api.run(),true);
+    runner.api.onFrame();
     await flushRunner();
     assert.equal(runner.elements.EMU_pasteboardScriptStatus.textContent,"error");
     const output=runner.elements.EMU_pasteboardScriptConsoleFallback.value;
