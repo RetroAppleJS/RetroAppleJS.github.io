@@ -14,6 +14,13 @@ const sourceText=fs.readFileSync(source,'utf8');
 const a=new context.ASM({dialect:'raJS'}).assemble(sourceText);
 if(a.errors.length)throw Error('Assembler errors:\n'+a.errors.map(e=>e.err||JSON.stringify(e)).join('\n'));
 if(!a.bytes.length)throw Error('No assembled bytes');
+console.log('Pre-alignment size:',JSON.stringify({
+ origin:a.bytes[0].pc.toString(16),
+ last:a.bytes[a.bytes.length-1].pc.toString(16),
+ count:a.bytes.length,
+ coreBytes:a.symtab.MUSIC_SHADOW_STORAGE-a.bytes[0].pc,
+ himem:a.symtab.AMP_RESERVE_HIMEM?.toString(16)
+}));
 const ORIGIN=0x84f6, PRONTODOS=0x9600;
 let last=ORIGIN-1;
 for(const b of a.bytes){
