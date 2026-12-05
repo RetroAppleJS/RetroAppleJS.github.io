@@ -7,7 +7,8 @@ const source=path.join(root,'asm/AUDIO/SID_PLAYER_V2_3_DOS_AMPERSAND.S');
 const core=path.join(root,'res/ASM_core.js');
 const context=vm.createContext({console});
 vm.runInContext(fs.readFileSync(core,'utf8'),context,{filename:core});
-const a=new context.ASM({dialect:'raJS'}).assemble(fs.readFileSync(source,'utf8'));
+const sourceText=fs.readFileSync(source,'utf8');
+const a=new context.ASM({dialect:'raJS'}).assemble(sourceText);
 if(a.errors.length)throw Error('Assembler errors:\n'+a.errors.map(e=>e.err||JSON.stringify(e)).join('\n'));
 if(!a.bytes.length)throw Error('No assembled bytes');
 let last=0x7fff;
@@ -40,6 +41,31 @@ if(byteAt(0x8000)!==0x4c)throw Error('BRUN must JMP AMP_INSTALL');
 if(byteAt(sy.NATIVE_ENTRY+1)!==(sy.AMP_INSTALL&255) ||
    byteAt(sy.NATIVE_ENTRY+2)!==(sy.AMP_INSTALL>>8))
  throw Error('BRUN jump target wrong');
+
+// Regression: &INFO must always re-enter the editable native hex prompts,
+// never silently return a cached metadata display after a previous &PLAY.
+const infoStart=sourceText.indexOf('\nAMP_INFO\n');
+const infoEnd=sourceText.indexOf('\nAMP_SHOW_RANGE\n',infoStart);
+if(infoStart<0||infoEnd<infoStart)
+ throw Error('Missing AMP_INFO or hex output labels');
+const info=sourceText.slice(infoStart,infoEnd);
+if(!/AMP_INFO\s+JSR BG_STOP/.test(info) ||
+   !/STA BG_REPLAY_READY/.test(info) ||
+   !/STA AMP_AUTO_RANGE/.test(info) ||
+   !/JSR NATIVE_SETUP/.test(info))
+ throw Error('&INFO must stop playback and re-run editable PSID inspection');
+if(sourceText.includes('AMP_INFO_CACHED') ||
+   sourceText.includes('AMP_DEFAULT_TEXT') ||
+   sourceText.includes('DEFAULT SUBTUNE:'))
+ throw Error('&INFO must not skip the hex prompts or print default subtune');
+if(!/AMP_ASK_START\s+LDA #<START_TEXT[\s\S]*?JSR READ_HEX/.test(sourceText) ||
+   !/ASK_LENGTH\s+LDA #<LENGTH_TEXT[\s\S]*?JSR READ_HEX/.test(sourceText))
+ throw Error('Expected editable hexadecimal address and length prompts');
+// Entry opcode must call BG_STOP before performing interactive editing.
+if(byteAt(sy.AMP_INFO)!==0x20 ||
+   byteAt(sy.AMP_INFO+1)!==(sy.BG_STOP&255) ||
+   byteAt(sy.AMP_INFO+2)!==(sy.BG_STOP>>8))
+ throw Error('&INFO did not begin with JSR BG_STOP');
 console.log(JSON.stringify({
  status:'pass',origin:'$8000',end:'$'+last.toString(16),
  length:a.bytes.length,hookEntry:'$'+sy.AMP_HANDLER.toString(16),
