@@ -232,9 +232,13 @@
       '.hgr-gif-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));align-content:start;gap:12px;min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;padding:14px 18px 18px}' +
       '.hgr-gif-frame{display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:7px;min-width:0;min-height:145px;padding:8px}' +
       '.hgr-gif-frame canvas{display:block;max-width:100%;height:auto;image-rendering:pixelated;background:#000}.hgr-gif-frame span{font-variant-numeric:tabular-nums}' +
-      '.hgr-gif-frame small{color:var(--muted,#aeb8c5)}.hgr-gif-dialog button:focus-visible{outline:2px solid var(--accent,#79d2ff);outline-offset:2px}';
+      '.hgr-gif-frame small{color:var(--muted,#aeb8c5)}' +
+      '.hgr-gif-frame[aria-pressed="true"]{border-color:var(--accent,#79d2ff);box-shadow:inset 0 0 0 1px var(--accent,#79d2ff);background:#263443}' +
+      '.hgr-gif-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0;padding:12px 18px 0}.hgr-gif-count{font-variant-numeric:tabular-nums;margin-left:auto;color:var(--muted,#aeb8c5)}' +
+      '.hgr-gif-footer{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:12px 18px;border-top:1px solid var(--border,#39424e);flex-shrink:0}.hgr-gif-footer button{border-color:var(--accent,#79d2ff)}' +
+      '.hgr-gif-dialog button:focus-visible{outline:2px solid var(--accent,#79d2ff);outline-offset:2px}';
     const header = create(doc, 'div', 'hgr-gif-header');
-    const heading = create(doc, 'h2', '', 'Select an animated GIF frame');
+    const heading = create(doc, 'h2', '', 'Select animated GIF frames');
     heading.id = 'hgr-gif-title';
     header.append(heading);
     const cancel = create(doc, 'button', '', 'Cancel');
@@ -243,8 +247,52 @@
     header.append(cancel);
     const subtitle = create(doc, 'p', 'hgr-gif-description');
     subtitle.id = 'hgr-gif-description';
+    const toolbar = create(doc, 'div', 'hgr-gif-toolbar');
+    const all = create(doc, 'button', '', 'Select all');
+    const none = create(doc, 'button', '', 'Clear selection');
+    all.type = none.type = 'button';
+    const selectionCount = create(doc, 'span', 'hgr-gif-count');
+    selectionCount.setAttribute('aria-live', 'polite');
+    toolbar.append(all, none, selectionCount);
     const gallery = create(doc, 'div', 'hgr-gif-gallery');
-    panel.append(header, subtitle, gallery);
+    const footer = create(doc, 'div', 'hgr-gif-footer');
+    const use = create(doc, 'button', '', 'Load selected frames');
+    use.type = 'button';
+    footer.append(use);
+    panel.append(header, subtitle, toolbar, gallery, footer);
+    // Keep selection indexes independent of rendering, including during incremental gallery construction.
+    const selected = new Set(), items = [];
+    let lastIndex = null;
+    function updateSelection() {
+      for (let i = 0; i < items.length; i++) {
+        const pressed = String(selected.has(i));
+        if (items[i].getAttribute('aria-pressed') !== pressed) items[i].setAttribute('aria-pressed', pressed);
+      }
+      selectionCount.textContent = selected.size + ' / ' + gif.frames.length + ' selected';
+      use.disabled = selected.size === 0;
+      use.textContent = selected.size === 1 ? 'Load selected frame' : 'Load selected frames';
+      all.disabled = selected.size === gif.frames.length;
+      none.disabled = selected.size === 0;
+    }
+    function confirmSelection() {
+      if (token !== generation || !selected.size) return;
+      try {
+        const frames = Array.from(selected).sort((a,b)=>a-b).map(index=>({
+          index, rgba: gif.frames[index].rgba, delayMs: gif.frames[index].delayMs
+        }));
+        onSelect({ width: gif.width, height: gif.height, count: gif.frames.length, frames });
+        close();
+      } catch (error) {
+        subtitle.textContent = 'Unable to load frames: ' + error.message;
+      }
+    }
+    all.onclick = () => {
+      for (let i = 0; i < gif.frames.length; i++) selected.add(i);
+      updateSelection();
+    };
+    none.onclick = () => { selected.clear(); lastIndex = null; updateSelection(); };
+    use.onclick = confirmSelection;
+    updateSelection();
     overlay.append(style, panel);
 
     const app = doc.querySelector('.app');
@@ -276,7 +324,7 @@
     });
     cancel.focus();
 
-    subtitle.textContent = file.name + ' — ' + gif.frames.length + ' frames (' + gif.width + ' × ' + gif.height + '). Click one to convert it.';
+    subtitle.textContent = file.name + ' — ' + gif.frames.length + ' frames (' + gif.width + ' × ' + gif.height + '). Click to toggle frames; Shift-click to select a range.';
     const full = doc.createElement('canvas');
     full.width = gif.width; full.height = gif.height;
     const fullContext = full.getContext('2d', { willReadFrequently: true });
@@ -289,7 +337,8 @@
       fullContext.putImageData(pixels, 0, 0);
       const item = create(doc, 'button', 'hgr-gif-frame');
       item.type = 'button';
-      item.setAttribute('aria-label', 'Use frame ' + (index + 1) + ' of ' + gif.frames.length);
+      item.setAttribute('aria-label', 'Select frame ' + (index + 1) + ' of ' + gif.frames.length);
+      item.setAttribute('aria-pressed', String(selected.has(index)));
       const thumbnail = create(doc, 'canvas');
       thumbnail.width = Math.max(1, Math.round(gif.width * scale));
       thumbnail.height = Math.max(1, Math.round(gif.height * scale));
@@ -299,15 +348,16 @@
       item.append(thumbnail);
       item.append(create(doc, 'span', '', 'Frame ' + (index + 1) + ' / ' + gif.frames.length));
       item.append(create(doc, 'small', '', frame.delayMs + ' ms delay'));
-      item.onclick = () => {
+      item.onclick = event => {
         if (token !== generation) return;
-        try {
-          onSelect({ width: gif.width, height: gif.height, rgba: frame.rgba, index, count: gif.frames.length });
-          close();
-        } catch (error) {
-          subtitle.textContent = 'Unable to use frame: ' + error.message;
-        }
+        if (event.shiftKey && lastIndex !== null) {
+          for (let i = Math.min(lastIndex,index); i <= Math.max(lastIndex,index); i++) selected.add(i);
+        } else if (selected.has(index)) selected.delete(index);
+        else selected.add(index);
+        lastIndex = index;
+        updateSelection();
       };
+      items.push(item);
       gallery.append(item);
       if (index && index % 20 === 0) await new Promise(resolve => setTimeout(resolve, 0));
     }
