@@ -1,7 +1,8 @@
 ; Apple II SID Player V2.3 — DOS BLOAD / Applesoft ampersand commands.
 ; The Phase 2B.2 native header interpreter remains authoritative. IRQ playback
 ; uses the Phase 2C.1 CPU-clock SID timer, NOT foreground polling.
-; BRUN loads and enters the first byte at NATIVE_ENTRY ($84F6).
+; BRUN loads at NATIVE_ENTRY, then returns through DOS $03D0.
+; The installer automatically reserves Applesoft HIMEM below the player.
 ; BG_REPLAY, BG_STOP and BG_NEXT_SUBTUNE are assembler-resolved labels;
 ; there is no fixed $8800 entry and no $1C00 jump table.
 ; Load the raw PSID via DOS 3.3 BLOAD AFTER installing the player.
@@ -19,7 +20,8 @@
 
 ; USAGE
 
-; BRUN SIDPLAYER installs the $03F5 ampersand hook (load/entry $84F6).
+; BRUN SIDPLAYER installs the $03F5 ampersand hook, sets HIMEM and
+; returns to DOS via $03D0, preserving the Applesoft command interface.
 ; &INFO: editable DOS BLOAD address/length confirmation and PSID metadata.
 ; &PLAY: start default subtune, or NEXT if a song has already played.
 ; &PLAY=2: select subtune 2 (decimal 1..256).
@@ -1142,6 +1144,13 @@ BAD_MSG_LOOP
             INX
             BNE BAD_MSG_LOOP
 BAD_DONE
+            ; Diagnose descriptor=1, missing SID / slot=2,
+            ; invalid copied payload=3, playback already active=4.
+            LDA ERRORCD
+            CLC
+            ADC #$B0
+            JSR $FDED
+            JSR NEWLINE
             PLP
             RTS
 GET_STATUS
@@ -1341,8 +1350,8 @@ SILENCE
             STA SIDCTRL3
             STA SIDVOL
             RTS
-ERROR_TEXT    ASC 'SID 2B1 ERROR'
-              .BYTE $0D,$00
+ERROR_TEXT    ASC 'SID 2B1 ERROR '
+              .BYTE $00
 ERRORCD     .BYTE $00
 ACTIVE      .BYTE $00
 PERIODLO    .BYTE $00
@@ -1513,6 +1522,11 @@ BG_INSTALL
 ; CHRGET returns the next token in A and advances TXTPTR ($B8/9).
 ; ---------------------------------------------------------------
 AMP_INSTALL
+            ; Protect $84xx-$95FF from Applesoft's default $9600 HIMEM:
+            ; values/strings are stored in the same RAM region as the player.
+            ; Limit MEMSIZ/FRETOP to NATIVE_ENTRY, following HIMEM: semantics.
+            ; Never RAISE an already-lower HIMEM set by a BASIC application.
+            JSR AMP_RESERVE_HIMEM
             LDA $03F5
             CMP #$4C
             BNE AMP_HOOK_NEW
@@ -1540,6 +1554,31 @@ AMP_HELP
             LDA #<AMP_HELP_TEXT
             LDX #>AMP_HELP_TEXT
             JSR PRINT_AX
+            ; BRUN is a DOS jump, not a BASIC CALL. Returning via RTS
+            ; after DOS-hooked COUT can corrupt DOS's return chain.
+            ; Re-enter DOS through its documented warm-start vector.
+            JMP $03D0
+
+; Applesoft MEMSIZ=$73/74; FRETOP=$6F/70, both little-endian.
+; Do not let BASIC's descending string heap clobber the player/shadows.
+; The BASIC HIMEM: statement updates both pointers in the same way.
+AMP_RESERVE_HIMEM
+            LDA $74
+            CMP #>NATIVE_ENTRY
+            BCC AMP_HIMEM_READY
+            BNE AMP_HIMEM_LOWER
+            LDA $73
+            CMP #<NATIVE_ENTRY
+            BCC AMP_HIMEM_READY
+            BEQ AMP_HIMEM_READY
+AMP_HIMEM_LOWER
+            LDA #<NATIVE_ENTRY
+            STA $73
+            STA $6F
+            LDA #>NATIVE_ENTRY
+            STA $74
+            STA $70
+AMP_HIMEM_READY
             RTS
 
 AMP_HANDLER
