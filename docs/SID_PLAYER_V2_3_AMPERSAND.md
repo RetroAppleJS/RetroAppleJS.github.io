@@ -47,6 +47,10 @@ After a colon, BASIC may continue to another statement.
 - Player code `$8000–$93F5`; PSID staging `$6000–$7FFF`.
 - Music zero-page shadow `$9400–$94FF`; foreground zero-page backup
   `$9500–$95FF`; ProntoDOS `$9600+`.
+- The first `&INFO` temporarily uses `$5F00–$5FFF` to protect Applesoft's
+  `$0200–$02FF` command line while the Monitor's keyboard-input routine runs.
+  This is HGR2 memory and can disturb the displayed HGR2 screen; the scratch
+  is not retained once the prompt has returned.
 - A PSID's original executable payload must fit below `$8000` and
   must not conflict with the system or resident code.
 - CIA-timed songs, RSID, C64 hardware-dependent player behavior,
