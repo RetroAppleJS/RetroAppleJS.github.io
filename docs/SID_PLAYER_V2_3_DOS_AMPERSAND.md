@@ -12,14 +12,14 @@ It **does not** use the unrelated `SID2MB.S` SREG/Mockingboard playback route.
 1. Configure RetroAppleJS's native **SID expansion card in slot 4** and boot
    ProntoDOS (resident at `$9600` or higher).
 2. Assemble the entire source with RetroAppleJS `ASM_core.js` (dialect
-   `raJS`). The **new ORG is `$84F6`**, not `$8000`. The two
+   `raJS`). The **new ORG is `$84C8`**, not `$8000`. The two
    256-byte zero-page context buffers are now emitted as part of the
    contiguous DOS binary, ending exactly at `$95FF`.
 3. Save as a DOS **binary file** (type B) named `SIDPLAYER` with
-   start address **`$84F6`** and length **4,362 bytes (`$110A`)**:
+   start address **`$84C8`** and length **4,408 bytes (`$1138`)**:
 
    ```text
-   BSAVE SIDPLAYER,A$84F6,L$110A
+   BSAVE SIDPLAYER,A$84C8,L$1138
    ```
 
    Use the assembled origin and length, not earlier `BSAVE` values
@@ -39,6 +39,31 @@ It **does not** use the unrelated `SID2MB.S` SREG/Mockingboard playback route.
    may update DOS's last-loaded binary metadata. We need the **latest BLOAD
    to be the PSID**, because the user-provided native player reads the DOS
    BLOAD start and length from `$AA72` and `$AA60`, respectively.
+
+## BRUN return and memory protection
+
+DOS 3.3/ProntoDOS starts at `$9600`, but Applesoft ordinarily also uses
+the RAM **below** that address for string storage. Merely relocating machine
+code into `$84C8–$95FF` does not protect it from Applesoft memory allocation.
+
+On `BRUN SIDPLAYER`, the installer now:
+
+1. Lowers `MEMSIZ` (`$73/$74`) and `FRETOP` (`$6F/$70`) to **`$84C8`**,
+   protecting the entire SID player/shadows. An already lower HIMEM is
+   preserved. This follows the pointer changes used by the Applesoft
+   `HIMEM:` statement; like `HIMEM:`, it should be installed before
+   creating BASIC string variables, since existing string variables are
+   not relocated.
+2. Installs the Applesoft ampersand vector at `$03F5–$03F7`.
+3. Prints the greeting and returns via DOS's documented warmstart
+   entry **`JMP $03D0`**, not a potentially unsafe `RTS` after
+   DOS-intercepted output.
+
+`BRUN SIDPLAYER` should return to `]` before you use `BLOAD`.
+If `&PLAY` cannot start, the error message now includes a diagnostic
+digit: **1** invalid native descriptor, **2** missing SID card/unsupported
+slot, **3** executable payload/checksum failure, **4** another playback
+instance already active. Success remains silent.
 
 ## Commands
 
@@ -118,23 +143,23 @@ increases the DOS **file** length by 512 bytes, but does **not** add
 | Fully packed, pre-relocation | **3,850** | **`$8000–$8F09`**, shadows separately at `$9400/$9500` |
 | Right-aligned below ProntoDOS | **4,362** | **`$84F6–$95FF`**, including both 256-byte shadows |
 
-The core executable/data portion is still **3,850 bytes**. The DOS
-binary is now **4,362 bytes** because it contains the two shadow
+The core executable/data portion is now **3,896 bytes**, including the protected BRUN startup. The DOS
+binary is now **4,408 bytes** because it contains the two shadow
 buffers previously reserved outside the file. The new `BRUN` entry
-is `$84F6`; all internal addresses move automatically. There is no
+is `$84C8`; all internal addresses move automatically. There is no
 change to PSID decoding, playback logic or ampersand commands.
 
 ## Safety and memory
 
 - PSID staging: `$6000–$7FFF`, complete raw PSID up to 8 KiB.
-- `$8000–$84F5`: freed by the relocation (1,270 bytes).
-- `$84F6–$93FF`: 3,850 executable and permanent data bytes, including
+- `$8000–$84C7`: free RAM below the relocated player (1,224 bytes).
+- `$84C8–$93FF`: 3,896 executable and permanent data bytes, including
   the 256-byte BASIC command-line backup.
 - `$9400–$94FF`: 256-byte native descriptor/music zero-page shadow.
 - `$9500–$95FF`: 256-byte foreground zero-page shadow.
 - `$9600+`: ProntoDOS, not touched by the new binary.
 - The only supported entry is `BRUN SIDPLAYER`, which uses the DOS binary
-  header to load and execute at `$84F6`. Direct `CALL 32768` is no
+  header to load and execute at `$84C8`. Direct `CALL 32768` is no
   longer valid. The internal replay, IRQ and state addresses move with
   the new ORG and remain symbolic.
 - During **each** `&INFO`, the original Monitor editable input routine
@@ -151,8 +176,8 @@ change to PSID decoding, playback logic or ampersand commands.
 
 The `tools/SID_Player_V2_3_DOS_verify.js` script assembles the source
 through the actual `ASM_core.js` code path. Its relocation checks require
-a **fully contiguous `$84F6–$95FF` image** of **4,362 bytes**, with
-the entry JMP at `$84F6`, core bytes ending at `$93FF`, initialized
+a **fully contiguous `$84C8–$95FF` image** of **4,408 bytes**, with
+the entry JMP at `$84C8`, core bytes ending at `$93FF`, initialized
 zero-page shadow allocations at `$9400` and `$9500`, and no emitted
 bytes in ProntoDOS's `$9600+` range. It also checks the protected BASIC
 input backup, replay/IRQ/state ordering, and ampersand commands.
