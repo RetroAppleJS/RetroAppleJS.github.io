@@ -7,7 +7,7 @@
 ; there is no fixed $8800 entry and no $1C00 jump table.
 ; Load the raw PSID via DOS 3.3 BLOAD AFTER installing the player.
 ; After STOP, BG_REPLAY re-executes the saved original INIT from resident RAM.
-; The revised executable/data bytes occupy $84C8-$93FF. The two 256-byte
+; The revised executable/data bytes occupy $84D1-$93FF. The two 256-byte
 ; zero-page shadow allocations occupy $9400-$94FF and $9500-$95FF.
 ; The single DOS binary ends at $95FF, directly below ProntoDOS $9600.
 ; No permitted music payload may overwrite this resident image.
@@ -31,9 +31,9 @@
 ; BLOAD the PSID AFTER BRUN SIDPLAYER so DOS metadata names the PSID.
 ; Player and header parse remain native 6502; SID card required in slot 4.
 
-            ; $9600 - ($0F38 executable + $0200 shadow RAM) = $84C8.
+            ; $9600 - ($0F2F executable + $0200 shadow RAM) = $84D1.
             ; Exact end and both shadow addresses are checked by CI.
-            ORG $84C8
+            ORG $84D1
 
 ; The Apple II Monitor ROM handles text entry. All prompts run before
 ; CLEAR_C64_ZP; the full original Apple zero page has already been saved.
@@ -960,7 +960,7 @@ INVALID_TEXT  .BYTE $0D
               ASC 'INVALID/UNSUPPORTED PSID / MEM RANGE'
               .BYTE $0D,$00
 
-; The replay routine follows the parser immediately. BRUN at $84C8
+; The replay routine follows the parser immediately. BRUN at $84D1
 ; is the sole supported external entry; all internal calls use labels.
 ; No fixed-address or zero-filled padding remains in the binary.
 PAD_TO_CONTROLS            ; marker for contiguous-layout verification
@@ -1157,22 +1157,19 @@ GET_STATUS
             LDA ERRORCD
             RTS
 
+; Native IRQ/timer code uses only slot-4 I/O. Other peripherals may
+; coincidentally return the SID signature ($53) in an earlier slot.
+; Do not stop scanning at a false positive: probe the required slot.
+; Success: X=$40 and C=0, preserving the existing FIND_SID ABI.
 FIND_SID
-            LDX #$10
-FIND_NEXT
-            LDA $C080,X
+            LDA $C0C0
             CMP #$53
-            BEQ FOUND_SID
-            TXA
+            BNE FIND_SID_MISSING
+            LDX #$40
             CLC
-            ADC #$10
-            TAX
-            CPX #$80
-            BCC FIND_NEXT
-            SEC
             RTS
-FOUND_SID
-            CLC
+FIND_SID_MISSING
+            SEC
             RTS
 
 SAVE_APPLE_ZP
