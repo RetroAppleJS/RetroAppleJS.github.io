@@ -1,4 +1,4 @@
-# Apple II SID Player V2.3 — DOS-native Applesoft ampersand commands
+# Apple II SID Player V2.4 — DOS-native Applesoft ampersand commands
 
 **Implementation:** `asm/AUDIO/SID_PLAYER_V2_3_DOS_AMPERSAND.S`
 
@@ -21,7 +21,7 @@ It **does not** use the unrelated `SID2MB.S` SREG/Mockingboard playback route.
    ampersand hook at `$03F5–$03F7`, then returns to BASIC with:
 
    ```text
-   APPLE ][ SID PLAYER V2.3
+   APPLE ][ SID PLAYER V2.4
    &PLAY=2 -> PLAY TUNE (DEFAULT=NEXT)
    &INFO -> SONG INFO  &STOP -> STOP PLAY
    ```
@@ -36,9 +36,9 @@ It **does not** use the unrelated `SID2MB.S` SREG/Mockingboard playback route.
 
 | Command | Behavior |
 |---|---|
-| `&INFO` | **Every time it is invoked**, presents editable 4-digit hexadecimal **PSID START** and **PSID LENGTH**, pre-filled from the last DOS BLOAD. Return accepts each proposed value; Backspace edits it. After validation, shows only the PSID version, number of subtunes, and title (no default-subtune line). It **stops any current playback** before inspecting the requested file, but does not start music. |
-| `&PLAY` | If no song was loaded with `&INFO`, **automatically adopts** the last BLOAD's PSID address and length, **prints both values in hex**, validates PSID header/range, and starts the header's default subtune **without asking for confirmation**. If music has already been initialized, advances to the next subtune (wrapping at the end). |
-| `&PLAY=2` | Same auto-acceptance and validation behavior when first used; plays explicit subtune **2** (1-based). Accepts numeric **literals 1–256** within the file's actual subtune count. Once the player is resident, changes subtunes through its native IRQ-safe stop-and-replay path. |
+| `&INFO` | **Every time it is invoked**, starts immediately with editable 4-digit hexadecimal **PSID START** and **PSID LENGTH**, pre-filled from the last DOS BLOAD (no inspection heading). Return accepts each proposed value; Backspace edits it. After validation, prints `PSID:V2.4   TUNES: n` and the title, never a default-subtune line. It **stops any current playback** before inspecting the requested file, but does not start music. |
+| `&PLAY` | On first use without `&INFO`, **silently adopts** the last BLOAD's PSID address and length, validates the PSID header/range, and starts the header's default subtune **without printing a heading, range, title, version, or `PLAYING` message**. If music has already been initialized, silently advances to the next subtune (wrapping at the end). Validation errors can still print diagnostics. |
+| `&PLAY=2` | Same **silent** auto-acceptance and validation behavior when first used; plays explicit tune **2** (1-based). Accepts numeric **literals 1–256** within the file's actual tune count. Once the player is resident, changes tunes through its native IRQ-safe stop-and-replay path. |
 | `&STOP` | Stops background IRQ playback and silences SID outputs. Leaves the ampersand commands installed; subsequent `&PLAY` or `&PLAY=n` works without BRUN. |
 
 For a PSID previously inspected by `&INFO`, the first `&PLAY` uses that
@@ -58,7 +58,7 @@ entry is saved for unrecognized commands.
 
 ```text
 ]BRUN SIDPLAYER
-APPLE ][ SID PLAYER V2.3
+APPLE ][ SID PLAYER V2.4
 &PLAY=2 -> PLAY TUNE (DEFAULT=NEXT)
 &INFO -> SONG INFO  &STOP -> STOP PLAY
 
@@ -66,17 +66,22 @@ APPLE ][ SID PLAYER V2.3
 ]&INFO
 PSID START  ($HEX): 6000
 PSID LENGTH ($HEX): 1234
-...
+PSID START $6000  LENGTH $1234
+PSID:V2.4   TUNES: 3
+TITLE:    EXAMPLE SONG
+
 ]&PLAY=2
-PLAYING
+
 ]&STOP
 ]&PLAY
 ```
 
 **Alternative first command:** after the PSID BLOAD, just enter `&PLAY=2`.
-Its address-range acknowledgement is automatic, using `$AA72/$AA60`, and
-it displays `PSID START $....  LENGTH $....` before playing. There are
-no editable prompts unless you explicitly request `&INFO`.
+Its address-range acknowledgement is automatic, using `$AA72/$AA60`,
+but is **silent**: there is no range, metadata, or playback announcement.
+There are no editable prompts unless you explicitly request `&INFO`.
+`PSID:V2.4` is the player display label; the original PSID v1/v2 header
+version is still parsed and validated internally.
 
 ## Safety and memory
 
