@@ -15,10 +15,10 @@ It **does not** use the unrelated `SID2MB.S` SREG/Mockingboard playback route.
    RetroAppleJS assembler (`raJS` dialect). Code origin is `$8000`; assemble
    **all** generated padding, which is part of the one contiguous image.
 3. Save the assembled image as a DOS **binary file** (type B), for example
-   `SIDPLAYER`, with load address `$8000` and **exact length 4,036 bytes
-   (`$0FC4`)** in the verified compact build. Use the actual assembled
-   length from your local build if you change the source; do not retain
-   the old 5,110-byte `BSAVE` length.
+   `SIDPLAYER`, at `$8000`, **3,850 bytes (`$0F0A`)** in the verified
+   build. Do not reuse the previous 5,110-byte or 4,036-byte BSAVE
+   lengths. If you edit the source, take the actual length from the
+   assembler rather than assuming it will remain unchanged.
 4. Type `BRUN SIDPLAYER`. The player installs the three-byte Applesoft JMP
    ampersand hook at `$03F5–$03F7`, then returns to BASIC with:
 
@@ -98,31 +98,35 @@ As the messages got shorter, the `.RES` gaps grew. The output length
 remained **5,110 bytes**, even though fewer bytes contained instructions
 or useful text.
 
-The compact layout retains the first padding boundary, keeping the
-established `BG_REPLAY=$8800` entry intact. The IRQ service and its state
-follow the preceding code immediately, replacing the large later gaps
-with assembler-calculated label addresses. No playback routines, song
-selection rules, or public ampersand commands are changed.
+The fully packed layout also removes the former `$8800` replay boundary.
+The replay, IRQ handler, and playback-state labels now immediately
+follow preceding code/data in a **single contiguous image**. All of
+their absolute addresses are resolved by the assembler; no public
+`CALL $8800` compatibility is needed because `BRUN` installs the
+ampersand commands.
 
-| Assembled binary | Address range | Length |
-|---|---|---|
-| Original | `$8000–$93F5` | 5,110 bytes |
-| Compact | `$8000–$8FC3` | 4,036 bytes |
-| **Savings** | | **1,074 bytes (21.0%)** |
+| Build stage | Original byte length | Result |
+|---|---:|---|
+| Historical fixed-layout binary | 5,110 | `$8000–$93F5` |
+| Packed IRQ and state, fixed replay | 4,036 | `$8000–$8FC3` |
+| Fully packed replay, IRQ and state | **3,850** | **`$8000–$8F09`** |
 
-Note that programs which jump **directly** to the former IRQ or state
-addresses, rather than calling the supported ampersand commands, would
-need updating. The direct `CALL $8800` replay entry is preserved.
+This changes the replay/IRQ/state entry addresses; only `BRUN` at
+`$8000` remains stable. The verified image is **1,260 bytes (24.7%)
+smaller than the original**, and **186 bytes smaller than the previous
+4,036-byte compact build**. No PSID decoding, playback logic, or
+ampersand command behavior is intentionally changed.
 
 ## Safety and memory
 
 - PSID staging: `$6000–$7FFF`, complete raw PSID up to 8 KiB.
-- Resident player: compact binary occupies `$8000–$8FC3` inclusive
-  (**4,036 bytes**, versus the former `$8000–$93F5`, 5,110 bytes).
-  `BG_REPLAY` stays at `$8800` for direct-CALL compatibility. All code,
-  input-buffer backup and playback state still form one DOS-loadable image.
-  `IRQ_HANDLER` is at `$8F06`, `BG_OLD_IRQ` at `$8FAE` in this build.
-  References to these relocated labels are resolved by the assembler.
+- Resident player: one contiguous **3,850-byte** DOS-loadable binary
+  from `$8000` through `$8F09`. In the verified build,
+  `BG_REPLAY=$8746`, `AMP_INSTALL=$8AC4`,
+  `IRQ_HANDLER=$8E4C` and `BG_OLD_IRQ=$8EF4`.
+  The 256-byte BASIC input backup is at `$8D4C–$8E4B`.
+  **Only `BRUN` at `$8000` is a stable external entry.**
+  Other addresses are symbolic, and can move after source edits.
 - Music zero-page context: `$9400–$94FF`; interrupted Applesoft zero-page
   backup: `$9500–$95FF`. ProntoDOS starts at `$9600`.
 - During **each** `&INFO`, the original Monitor editable input routine
@@ -137,13 +141,12 @@ need updating. The direct `CALL $8800` replay entry is preserved.
 
 ## Build verification
 
-The file `tools/SID_Player_V2_3_DOS_verify.js` assembles through the actual
-`ASM_core.js` code path. It checks the contiguous compact `$8000–$8FC3`
-image, preserved `BG_REPLAY=$8800` ABI, BRUN's JMP target,
-`IRQ_HANDLER=$8F06`, `BG_OLD_IRQ=$8FAE`, the 256-byte protected input
-backup, no artificial gaps before IRQ or state, and all key ampersand
-command symbols. The `$9400/$9500` ZP shadow blocks and `$9600+`
-ProntoDOS remain untouched.
+The file `tools/SID_Player_V2_3_DOS_verify.js` assembles through the
+actual `ASM_core.js` code path. GitHub Actions verified a fully
+contiguous 3,850-byte image (`$8000–$8F09`), BRUN entry, packed
+replay/IRQ/state ordering, the 256-byte BASIC input backup, and the
+ampersand command symbols. The `$9400/$9500` ZP shadow blocks and
+`$9600+` ProntoDOS remain untouched.
 
 Run `node tools/SID_Player_V2_3_DOS_verify.js`.
 
