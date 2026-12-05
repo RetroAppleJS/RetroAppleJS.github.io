@@ -51,7 +51,6 @@
 /* The shared CATALOG renders directly in place of the IDE textarea. */
 #EMU_pasteboardScriptEditor[hidden],
 #EMU_pasteboardScriptCatalog[hidden],
-#EMU_pasteboardScriptStateLabel[hidden],
 #EMU_pasteboardScriptFileInput[hidden] { display: none !important; }
 
 #EMU_pasteboardScriptFileName {
@@ -172,28 +171,3 @@
     color: #555;
     font: 10px/14px arial,sans-serif;
 }
-
-
-.EMU_pasteboardScriptStateLabel {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex: 0 1 125px;
-    min-width: 0;
-    font: 10px/16px Arial,sans-serif;
-    white-space: nowrap;
-}
-#EMU_pasteboardScriptState {
-    display: block;
-    min-width: 0;
-    max-width: 110px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font: 10px/17px Menlo,Consolas,monospace;
-    padding: 1px 3px;
-    border: 1px solid #bbb;
-    border-radius: 4px;
-    background: rgba(255,255,255,.92);
-    color: #222;
-}
-
