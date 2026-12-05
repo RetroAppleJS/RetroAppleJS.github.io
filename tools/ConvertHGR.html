@@ -699,6 +699,7 @@ self.onmessage=async function(event){
 
 </script>
 
+<script src="./ConvertHGRGifPicker.js"></script>
 <script>
 (()=>{
 'use strict';
@@ -707,7 +708,7 @@ const PALETTE=[[0,0,0],[20,245,60],[255,68,253],[255,255,255],[0,0,0],[255,106,6
 const PALNAME=['black','green','purple','white','black2','orange','blue','white2'];
 let settings={image:{greyscale:false,stretchHistogram:false,gamma:1.30,maxColorShift:1},scaling:{filter:'bilinear',fillMode:'default',horizontalNudge:0,verticalNudge:0,applePixelAspect:256/280},matching:{perceptual:false,lumaEmphasis:.80,perceptualR:.30,perceptualG:.52,perceptualB:.18},dither:{orderedMode:0,mapSize:2,orderedOffset:0,accumulateErrors:true,error:{A:1,B:2,C:2,D:2,E:1,F:1}}};
 let source={fileName:'',width:0,height:0,rgb:null,bitmap:null,objectUrl:null};
-let result=null,requestId=0,currentRequest=0,dirty=true,sourceView='original',outputView='color',autoTimer=0;
+let result=null,requestId=0,currentRequest=0,dirty=true,sourceView='original',outputView='color',autoTimer=0,fileLoadVersion=0;
 const camera={active:false,stream:null,requestId:0,settingsRevision:0,requestRevision:0,lastCompletedAt:0,fpsSamples:[],canvas:document.createElement('canvas')};
 const workerSource=$('worker-source').textContent,workerUrl=URL.createObjectURL(new Blob([workerSource],{type:'text/javascript'})),worker=new Worker(workerUrl);
 
@@ -769,19 +770,60 @@ function decodeImageFile(file){
   img.src=url;
  });
 }
+function installImageSource(fileName,w,h,rgb,bitmap,objectUrl,infoText){
+ if(source.objectUrl)URL.revokeObjectURL(source.objectUrl);
+ clearTimeout(autoTimer);
+ currentRequest=++requestId; // Ignore results of conversions from a previous image.
+ $('progress').hidden=true;
+ source={fileName,width:w,height:h,rgb,bitmap,objectUrl};
+ result=null;setSourceTab('original');drawOutput();
+ $('sourceInfo').textContent=infoText;drawSource();
+ markDirty('Image loaded — press Convert / Reload.');
+ $('convertBtn').disabled=false;
+}
 async function loadFile(file){
+ if(!file)return;
+ const token=++fileLoadVersion;
  if(camera.active)stopCamera();
- try{
-  const decoded=await decodeImageFile(file),img=decoded.img,w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
-  if(!w||!h)throw new Error('Image has no readable dimensions.');
-  const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d',{willReadFrequently:true});x.fillStyle='#000';x.fillRect(0,0,w,h);x.drawImage(img,0,0,w,h);
-  const d=x.getImageData(0,0,w,h).data,rgb=new Uint8Array(w*h*3);for(let s=0,t=0;s<d.length;s+=4){rgb[t++]=d[s];rgb[t++]=d[s+1];rgb[t++]=d[s+2];}
-  if(source.objectUrl)URL.revokeObjectURL(source.objectUrl);
-  source={fileName:file.name,width:w,height:h,rgb,bitmap:img,objectUrl:decoded.url};
-  result=null;setSourceTab('original');drawOutput();
-  $('sourceInfo').textContent=`${file.name} — ${w} × ${h}`;drawSource();markDirty('Image loaded — press Convert / Reload.');$('convertBtn').disabled=false;
+ ConvertHGRGifPicker.close();
+ clearTimeout(autoTimer);
+ if(ConvertHGRGifPicker.isGif(file)){
+  try{
+   $('status').className='status';
+   $('status').textContent='Reading GIF frames…';
+   const multiple=await ConvertHGRGifPicker.pick(file,frame=>{
+    if(token!==fileLoadVersion||camera.active)return;
+    const rgba=frame.rgba,rgb=new Uint8Array(frame.width*frame.height*3);
+    for(let s=0,t=0;s<rgba.length;s+=4){
+     const alpha=rgba[s+3]/255;
+     rgb[t++]=Math.round(rgba[s]*alpha);
+     rgb[t++]=Math.round(rgba[s+1]*alpha);
+     rgb[t++]=Math.round(rgba[s+2]*alpha);
+    }
+    const base=file.name.replace(/\.gif$/i,'');
+    const exportName=base+'-frame-'+String(frame.index+1).padStart(3,'0')+'.gif';
+    installImageSource(exportName,frame.width,frame.height,rgb,null,null,
+     file.name+' — frame '+(frame.index+1)+' / '+frame.count+' — '+frame.width+' × '+frame.height);
+   });
+   if(token!==fileLoadVersion)return;
+   if(multiple){
+    $('status').className='status';
+    $('status').textContent='Select a frame in the separate GIF frame-picker window.';
+    return;
+   }
+  }catch(e){if(token===fileLoadVersion)errStatus('Unable to open animated GIF: '+e.message);return;}
  }
- catch(e){errStatus(`Unable to open image: ${e.message}`);}
+ try{
+  const decoded=await decodeImageFile(file);
+  if(token!==fileLoadVersion){URL.revokeObjectURL(decoded.url);return;}
+  const img=decoded.img,w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
+  if(!w||!h){URL.revokeObjectURL(decoded.url);throw new Error('Image has no readable dimensions.');}
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  const x=c.getContext('2d',{willReadFrequently:true});x.fillStyle='#000';x.fillRect(0,0,w,h);x.drawImage(img,0,0,w,h);
+  const d=x.getImageData(0,0,w,h).data,rgb=new Uint8Array(w*h*3);
+  for(let s=0,t=0;s<d.length;s+=4){rgb[t++]=d[s];rgb[t++]=d[s+1];rgb[t++]=d[s+2];}
+  installImageSource(file.name,w,h,rgb,img,decoded.url,file.name+' — '+w+' × '+h);
+ }catch(e){if(token===fileLoadVersion)errStatus('Unable to open image: '+e.message);}
 }
 function drawSource(){
  const c=$('sourceCanvas'),v=$('cameraVideo'),showVideo=camera.active&&sourceView==='original';
@@ -805,6 +847,7 @@ function drawRGB(rgb,canvas){const ctx=canvas.getContext('2d'),im=ctx.createImag
 function drawOutput(){const c=$('outputCanvas'),ctx=c.getContext('2d');ctx.fillStyle='#000';ctx.fillRect(0,0,280,192);if(!result)return;const im=ctx.createImageData(280,192);for(let y=0;y<192;y++)for(let x=0;x<280;x++){const p=y*280+x,o=p*4;let r=0,g=0,b=0;if(outputView==='color'){[r,g,b]=PALETTE[result.paletteImage[p]];}else{const byte=result.linearHgr[y*40+Math.floor(x/7)],on=(byte>>(x%7))&1;if(outputView==='green'){g=on?255:0;}else{r=g=b=on?255:0;}}im.data[o]=r;im.data[o+1]=g;im.data[o+2]=b;im.data[o+3]=255;}ctx.putImageData(im,0,0);}
 async function startCamera(){
  if(camera.active)return;
+ ++fileLoadVersion;ConvertHGRGifPicker.close();
  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){errStatus('Camera input is not available in this browser. Use HTTPS or localhost and a browser with getUserMedia support.');return;}
  $('cameraStartBtn').disabled=true;$('status').className='status';$('status').textContent='Requesting camera access…';
  try{
@@ -871,7 +914,7 @@ $('xMinus').onclick=e=>nudge('x',-1,e);$('xPlus').onclick=e=>nudge('x',1,e);$('y
 ['perceptual','luma','weightR','weightG','weightB','colorShift','greyscale','histogram','gamma','fillMode','filter','errorMode','orderedOffset'].forEach(id=>$(id).addEventListener('input',()=>{syncSettings();markDirty();}));document.querySelectorAll('.errcoef').forEach(e=>e.addEventListener('input',()=>{syncSettings();markDirty();}));$('autoConvert').onchange=()=>{const enabled=$('autoConvert').checked;if(camera.active){if(enabled){cameraPump.start();$('status').className='status';$('status').textContent='Live HGR auto-convert resumed.';}else{cameraPump.stop();camera.requestId=0;currentRequest=++requestId;$('status').className='status';$('status').textContent='Camera active — Auto-convert is off.';}return;}if(enabled&&dirty&&source.rgb)convertNow();};
 $('conversionBackend').onchange=()=>{markDirty('Conversion backend changed — output is not current.');};
 $('runCoreTests').onclick=()=>runTests(['core']);$('runQuantTests').onclick=()=>runTests(['quantizer']);$('runAllTests').onclick=()=>runTests(['core','quantizer']);$('clearTests').onclick=()=>{$('testBody').innerHTML='';$('testSummary').textContent='No tests run.';};
-for(const [k,v] of Object.entries(settings.dither.error))document.querySelector(`.errcoef[data-k="${k}"]`).value=v;updateControlState();$('cameraStartBtn').disabled=!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);window.addEventListener('beforeunload',()=>{cameraPump.stop();camera.stream?.getTracks().forEach(t=>t.stop());if(source.objectUrl)URL.revokeObjectURL(source.objectUrl);worker.terminate();URL.revokeObjectURL(workerUrl);});
+for(const [k,v] of Object.entries(settings.dither.error))document.querySelector(`.errcoef[data-k="${k}"]`).value=v;updateControlState();$('cameraStartBtn').disabled=!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);window.addEventListener('beforeunload',()=>{ConvertHGRGifPicker.close();cameraPump.stop();camera.stream?.getTracks().forEach(t=>t.stop());if(source.objectUrl)URL.revokeObjectURL(source.objectUrl);worker.terminate();URL.revokeObjectURL(workerUrl);});
 })();
 </script>
 
