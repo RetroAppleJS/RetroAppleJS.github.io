@@ -543,3 +543,10 @@ test("Safari-style message-free stack still shows exception name and reason", as
     assert.match(output,/invoke@file:\/\/\/res\/EMU_pasteboard_script\.js:303:32/);
 });
 
+
+test("Pasteboard console is vertically resizable and filename field is flexible", () => {
+    const css = fs.readFileSync(path.join(ROOT,"res/EMU_pasteboard_script.css"),"utf8");
+    assert.match(css,/#EMU_pasteboardScriptConsole\.VanillaTerm\s*\{[^}]*max-height:\s*none;[^}]*resize:\s*vertical/);
+    assert.match(css,/#EMU_pasteboardScriptFileName\s*\{[^}]*flex:\s*1 1 180px/);
+    assert.doesNotMatch(hostSource,/<option value="program">/);
+});
