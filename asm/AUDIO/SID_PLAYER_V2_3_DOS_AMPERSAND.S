@@ -339,6 +339,15 @@ TITLE_DONE
             LDA #$00
             STA AMP_TITLE,X
             JSR NEWLINE
+            LDA #<AMP_DEFAULT_TEXT
+            LDX #>AMP_DEFAULT_TEXT
+            JSR PRINT_AX
+            LDA DEFAULT_SONG
+            STA VALUE16
+            LDA DEFAULT_SONG+1
+            STA VALUE16+1
+            JSR PRINT_DECIMAL
+            JSR NEWLINE
             LDA #$01
             STA AMP_META_VALID
             LDA AMP_INFO_ONLY
@@ -1588,6 +1597,8 @@ AMP_PLAY_WORD
             JSR $00B1
             CMP #$D0             ; Applesoft tokenized EQUAL (=)
             BEQ AMP_NUMBER_BEGIN
+            CMP #$3D             ; tolerate un-tokenized '='
+            BEQ AMP_NUMBER_BEGIN
             JSR AMP_EOL
             LDA #$00
             STA AMP_TUNE_MODE
@@ -1761,6 +1772,7 @@ AMP_INFO
             RTS
 
 AMP_INFO_CACHED
+            JSR AMP_SHOW_RANGE
             LDA #<TITLE_TEXT
             LDX #>TITLE_TEXT
             JSR PRINT_AX
@@ -1774,6 +1786,15 @@ AMP_INFO_CACHED
             LDA BG_SONGS
             STA VALUE16
             LDA BG_SONGS+1
+            STA VALUE16+1
+            JSR PRINT_DECIMAL
+            JSR NEWLINE
+            LDA #<AMP_DEFAULT_TEXT
+            LDX #>AMP_DEFAULT_TEXT
+            JSR PRINT_AX
+            LDA DEFAULT_SONG
+            STA VALUE16
+            LDA DEFAULT_SONG+1
             STA VALUE16+1
             JSR PRINT_DECIMAL
             JSR NEWLINE
@@ -1845,6 +1866,8 @@ AMP_HELP_TEXT ASC 'APPLE ][ SID PLAYER V2.3'
 AMP_AUTO_TEXT ASC 'PSID START $'
               .BYTE $00
 AMP_LENGTH_TEXT ASC '  LENGTH $'
+              .BYTE $00
+AMP_DEFAULT_TEXT ASC 'DEFAULT SUBTUNE: '
               .BYTE $00
 AMP_CURRENT_TEXT ASC 'CURRENT SUBTUNE: '
               .BYTE $00
