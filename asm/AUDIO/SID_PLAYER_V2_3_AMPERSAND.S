@@ -1624,19 +1624,21 @@ AMP_NUM_NEXT
 AMP_NUM_DONE
             JSR AMP_EOL
             LDA AMP_DIGITS
-            BEQ AMP_SYNTAX
+            BEQ AMP_BAD_VALUE
             LDA AMP_NUMBER+1
             CMP #$02
-            BCS AMP_SYNTAX
+            BCS AMP_BAD_VALUE
             CMP #$01
             BNE AMP_NUM_LOW
             LDA AMP_NUMBER
-            BNE AMP_SYNTAX
+            BNE AMP_BAD_VALUE
 AMP_NUM_LOW
             LDA AMP_NUMBER
             ORA AMP_NUMBER+1
-            BEQ AMP_SYNTAX
+            BEQ AMP_BAD_VALUE
             JMP AMP_PLAY_EXPLICIT
+AMP_BAD_VALUE
+            JMP AMP_SYNTAX
 
 ; Play currently loaded tune or select a specific 1-based subtune.
 AMP_PLAY_DEFAULT
