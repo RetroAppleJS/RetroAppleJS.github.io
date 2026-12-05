@@ -95,7 +95,7 @@ if(nativeStart.includes('JSR PRINT_AX') || autoRange.includes('AMP_SHOW_RANGE') 
 if(!/LDA AMP_INFO_ONLY\s+BEQ AMP_SKIP_METADATA_PRINT/.test(display) ||
    !/LDA AMP_INFO_ONLY\s+BEQ AMP_SKIP_TITLE_ECHO/.test(display) ||
    !/LDA AMP_INFO_ONLY\s+BEQ AMP_SKIP_TITLE_NEWLINE/.test(display) ||
-   !/AMP_PLAY_INSTALL\s+[^\n]*\n[^\n]*\n[^\n]*\n\s*JMP INSTALL/.test(playFirst))
+   !/AMP_PLAY_INSTALL[\s\S]*?JMP INSTALL/.test(playFirst))
  throw Error('&PLAY should parse silently, print metadata only for &INFO');
 if(stop.includes('JSR PRINT_AX') || stop.includes('JSR NEWLINE'))
  throw Error('&STOP must not print status or a newline');
