@@ -23,9 +23,8 @@ handler is invoked after each eligible frame of the existing
 The normal 10 FPS setting produces up to 10 calls/sec; changing FPS changes
 the cadence without adding a timer.
 
-The read-only **State** indicator displays the active handler name, updates on
-every transition, and retains the last state after completion, STOP or error.
-The header separately reports ready, running, paused, stopped or error.
+The console reports state names at startup, transitions, pause/resume and
+completion. The header reports ready, running, paused, stopped or error.
 The filename field is flexible, and both IDE and console can be resized vertically.
 
 Legacy one-shot Program sources may still be imported for editing, but must be
