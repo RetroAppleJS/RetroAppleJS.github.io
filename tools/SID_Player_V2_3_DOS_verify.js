@@ -369,7 +369,7 @@ console.log(JSON.stringify({
 },null,2));
 +freetop.toString(16));
  if(memory[0x03f5]!==0x4c||
-    (memory[0x03f6]|memory[0x03f7]<<8)!==sy.AMP_HANDLER)
+    (memory[0x03f6]|(memory[0x03f7]<<8))!==sy.AMP_HANDLER)
   throw Error('BRUN did not install the ampersand vector');
 }
 checkBoot(0x9600,ORIGIN);
