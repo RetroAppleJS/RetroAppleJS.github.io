@@ -23,6 +23,8 @@
 .gifFrameNav[hidden]{display:none}
 .gifFrameNav button{min-width:30px;padding:4px 7px;font-size:16px;line-height:1.25}
 .gifFrameNav .small{white-space:nowrap;font-variant-numeric:tabular-nums}
+.cropTarget{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}
+.cropTarget button[aria-pressed="true"]{border-color:var(--accent);background:#263443}
 </style>
 </head>
 <body>
@@ -88,6 +90,7 @@
       <div class="small" id="sourceInfo">Drop an image here or use Open Image…</div>
       <div class="cropControls">
         <h3>Source crop (pixels)</h3>
+        <div class="cropTarget" role="group" aria-label="Crop target"><span class="small">Target:</span><button id="targetFull" type="button" aria-pressed="true" title="Full-screen HGR">280×192</button><button id="targetMixed" type="button" aria-pressed="false" title="Mixed-mode HGR (four text rows)">280×160</button><span id="targetModeInfo" class="small">Full HGR</span></div>
         <div class="cropFields">
           <label for="cropX">Origin X <input id="cropX" type="number" min="0" step="1" value="0" disabled></label>
           <label for="cropY">Origin Y <input id="cropY" type="number" min="0" step="1" value="0" disabled></label>
@@ -100,9 +103,9 @@
     </section>
 
     <section class="panel">
-      <h2>Apple II HGR output</h2>
+      <h2 id="outputHeading">Apple II HGR output</h2>
       <div class="tabs" id="outputTabs"><button data-view="color" class="outputTab active">Colour</button><button data-view="green" class="outputTab">Green</button><button data-view="raw" class="outputTab">Raw Bits</button><span id="gifFrameNav" class="gifFrameNav" hidden><button id="gifPrevFrame" type="button" aria-label="Previous selected GIF frame" title="Previous selected GIF frame" disabled>←</button><button id="gifNextFrame" type="button" aria-label="Next selected GIF frame" title="Next selected GIF frame" disabled>→</button><span id="gifFramePosition" class="small" aria-live="polite"></span></span></div>
-      <div class="canvasWrap"><canvas id="outputCanvas" width="280" height="192"></canvas></div>
+      <div class="canvasWrap" id="outputWrap"><canvas id="outputCanvas" width="280" height="192"></canvas></div>
       <dl class="inspector"><dt>X/Y</dt><dd id="ixy">—</dd><dt>Processed RGB</dt><dd id="irgb">—</dd><dt>Palette</dt><dd id="ipal">—</dd><dt>Byte</dt><dd id="ibyte">—</dd><dt>Phase</dt><dd id="iphase">—</dd><dt>HGR offset</dt><dd id="ioffset">—</dd></dl>
       <div class="row"><button id="savePng" disabled>Save PNG…</button><button id="saveHgr" disabled>Save HGR…</button><button id="saveSettings">Save Settings JSON…</button><button id="loadSettings">Load Settings JSON…</button><input id="settingsFileInput" type="file" accept=".json,application/json" hidden><span class="small">8,192-byte HGR page</span></div>
     </section>
@@ -196,7 +199,7 @@ const ORDER4 = [
 function defaultSettings(){
   return {
     image:{greyscale:false,stretchHistogram:false,gamma:1.30,maxColorShift:1},
-    scaling:{filter:'bilinear',fillMode:'default',horizontalNudge:0,verticalNudge:0,applePixelAspect:256/280},
+    scaling:{filter:'bilinear',fillMode:'default',horizontalNudge:0,verticalNudge:0,applePixelAspect:256/280,targetHeight:192},
     matching:{perceptual:false,lumaEmphasis:0.80,perceptualR:0.30,perceptualG:0.52,perceptualB:0.18},
     dither:{orderedMode:0,mapSize:2,orderedOffset:0,accumulateErrors:true,error:{A:1,B:2,C:2,D:2,E:1,F:1}}
   };
@@ -527,11 +530,13 @@ function applyHistogramApprox(src){
   return out;
 }
 
+function hgrTargetHeight(settings){return settings.scaling.targetHeight===160?160:HEIGHT;}
 function scaleAndFrame(src,srcW,srcH,settings){
+  const targetHeight=hgrTargetHeight(settings);
   const mode=settings.scaling.fillMode, aspect=256/280;
-  const xScale=WIDTH/srcW, yScale=HEIGHT/srcH;
+  const xScale=WIDTH/srcW, yScale=targetHeight/srcH;
   let axis='y';
-  if(srcH*(xScale*aspect)>HEIGHT) axis='y';
+  if(srcH*(xScale*aspect)>targetHeight) axis='y';
   if(srcW*(yScale/aspect)>WIDTH) axis='x';
   if(mode!=='default') axis=axis==='y'?'x':'y';
   let finalW,finalH;
@@ -539,21 +544,21 @@ function scaleAndFrame(src,srcW,srcH,settings){
   else {finalW=Math.trunc(srcW*xScale+0.5);finalH=Math.trunc(srcH*(xScale*aspect)+0.5);}
   finalW=Math.max(1,finalW);finalH=Math.max(1,finalH);
   let scaled=resampleRGB(src,srcW,srcH,finalW,finalH,settings.scaling.filter);
-  let cropX=0,cropY=0,cropW=Math.min(finalW,WIDTH),cropH=Math.min(finalH,HEIGHT);
-  if(finalH>HEIGHT){
-    if(mode==='middle') cropY=Math.trunc((finalH-HEIGHT)/2);
-    else if(mode==='bottom-right') cropY=finalH-HEIGHT;
+  let cropX=0,cropY=0,cropW=Math.min(finalW,WIDTH),cropH=Math.min(finalH,targetHeight);
+  if(finalH>targetHeight){
+    if(mode==='middle') cropY=Math.trunc((finalH-targetHeight)/2);
+    else if(mode==='bottom-right') cropY=finalH-targetHeight;
     cropY+=settings.scaling.verticalNudge|0;
-    cropY=Math.max(0,Math.min(finalH-HEIGHT,cropY));cropH=HEIGHT;
+    cropY=Math.max(0,Math.min(finalH-targetHeight,cropY));cropH=targetHeight;
   }
   if(finalW>WIDTH){
     if(mode==='middle') cropX=Math.trunc((finalW-WIDTH)/2);
     else if(mode==='bottom-right') cropX=finalW-WIDTH;
     cropX=Math.max(0,Math.min(finalW-WIDTH,cropX));cropW=WIDTH;
   }
-  const out=new Uint8Array(WIDTH*HEIGHT*3);
-  const copyW=Math.min(cropW,WIDTH),copyH=Math.min(cropH,HEIGHT);
-  const dstX=Math.trunc((WIDTH-copyW)/2), dstY=Math.trunc((HEIGHT-copyH)/2);
+  const out=new Uint8Array(WIDTH*targetHeight*3);
+  const copyW=Math.min(cropW,WIDTH),copyH=Math.min(cropH,targetHeight);
+  const dstX=Math.trunc((WIDTH-copyW)/2), dstY=Math.trunc((targetHeight-copyH)/2);
   for(let y=0;y<copyH;y++){
     const s=((cropY+y)*finalW+cropX)*3,d=((dstY+y)*WIDTH+dstX)*3;
     out.set(scaled.subarray(s,s+copyW*3),d);
@@ -570,12 +575,23 @@ function prepareSourceRGB(src,srcW,srcH,settings){
   if(settings.image.stretchHistogram) work=applyHistogramApprox(work);
   work=applyGamma(work,settings);
   work=applyMaxColorShift(work,settings);
-  return work;
+  if(hgrTargetHeight(settings)===HEIGHT)return work;
+  // Pad only after image processing: unused scanlines must not affect histogram or scaling.
+  const padded=new Uint8Array(WIDTH*HEIGHT*3);padded.set(work);return padded;
+}
+
+function clearUnusedHgrRows(output,settings){
+  const height=hgrTargetHeight(settings);
+  if(height===HEIGHT)return output;
+  output.paletteImage.fill(0,height*WIDTH);
+  output.linearHgr.fill(0,height*BYTES_PER_ROW);
+  for(let y=height;y<HEIGHT;y++)for(let b=0;b<BYTES_PER_ROW;b++)output.hgrPage[hgrOffset(y,b)]=0;
+  return output;
 }
 
 function convertHgrCore({sourceRGB,sourceWidth,sourceHeight,settings=defaultSettings(),randomSeed=0x12345678}){
   const processedRGB=prepareSourceRGB(sourceRGB,sourceWidth,sourceHeight,settings);
-  const q=quantize280(processedRGB,settings,randomSeed);
+  const q=clearUnusedHgrRows(quantize280(processedRGB,settings,randomSeed),settings);
   return {processedRGB,...q};
 }
 
@@ -655,11 +671,24 @@ const FIXTURES=[
   {id:'Q06_LUMA_GRADIENT',group:'quantizer',kind:'procedural',generator:'horizontalGradient',args:{},seed:0x12345678},
   {id:'Q08_RANDOM_RGB',group:'quantizer',kind:'procedural',generator:'randomRGB',args:{seed:0x31415926},seed:0x12345678},
   {id:'H01_INTERLEAVE',group:'core',kind:'structural'},
+  {id:'H02_MIXED_TARGET',group:'core',kind:'mixed-target'},
   {id:'DET_REPEAT',group:'core',kind:'determinism'}
 ];
 
 function runFixture(f){
   const t0=nowMs();
+  if(f.kind==='mixed-target'){
+    const settings=defaultSettings();settings.scaling.targetHeight=160;
+    settings.image.gamma=1;settings.image.maxColorShift=0;settings.image.stretchHistogram=true;
+    const rgb=new Uint8Array(256*160*3).fill(255);
+    const out=convertHgrCore({sourceRGB:rgb,sourceWidth:256,sourceHeight:160,settings,randomSeed:0x12345678});
+    const visible=out.processedRGB.subarray(0,280*160*3).every(v=>v===255);
+    const padding=out.processedRGB.subarray(280*160*3).every(v=>v===0)&&out.paletteImage.subarray(280*160).every(v=>v===0)&&out.linearHgr.subarray(40*160).every(v=>v===0);
+    let page=out.hgrPage.length===8192;
+    for(let y=160;y<HEIGHT;y++)for(let b=0;b<BYTES_PER_ROW;b++)if(out.hgrPage[hgrOffset(y,b)]!==0)page=false;
+    const ok=visible&&padding&&page;
+    return {fixtureId:f.id,status:ok?'pass':'fail',durationMs:nowMs()-t0,stages:{visible:visible?'pass':'fail',padding:padding?'pass':'fail',hgrPage:page?'pass':'fail'},hashes:{hgrPage:sha256Bytes(out.hgrPage)}};
+  }
   if(f.kind==='structural'){
     const linear=new Uint8Array(7680);for(let y=0;y<192;y++)for(let b=0;b<40;b++)linear[y*40+b]=(y+b)&255;
     const page=interleaveHgrPage(linear);let ok=true;
@@ -677,19 +706,22 @@ function runFixture(f){
   return {fixtureId:f.id,status:legal?'reference-pending':'fail',durationMs:nowMs()-t0,stages:{paletteImage:legal?'structural-pass':'fail',linearHgr:legal?'structural-pass':'fail',hgrPage:legal?'structural-pass':'fail'},hashes:{paletteImage:sha256Bytes(one.paletteImage),linearHgr:sha256Bytes(one.linearHgr),hgrPage:sha256Bytes(one.hgrPage)},note:'Desktop ConvertHGR golden hash not embedded yet.'};
 }
 
-async function runWasmParityFixture(){
-  const t0=nowMs(),settings=defaultSettings(),rgb=makeFixtureRGB('randomRGB',{seed:0x91e10da5}),seed=0x2468ace0;
+async function runWasmParityFixture(targetHeight=192){
+  const t0=nowMs(),settings=defaultSettings(),fixtureId=targetHeight===160?'WASM_JS_PARITY_MIXED':'WASM_JS_PARITY',seed=0x2468ace0;
+  settings.scaling.targetHeight=targetHeight;
+  const source=makeFixtureRGB('randomRGB',{seed:0x91e10da5});
+  const rgb=targetHeight===160?prepareSourceRGB(source,WIDTH,HEIGHT,settings):source;
   try{
-    const js=quantize280(rgb,settings,seed);
+    const js=clearUnusedHgrRows(quantize280(rgb,settings,seed),settings);
     await ensureWasmBackend();
-    const wa=quantize280Wasm(rgb,settings,seed);
+    const wa=clearUnusedHgrRows(quantize280Wasm(rgb,settings,seed),settings);
     let first=-1,count=0;
     const pairs=[[js.paletteImage,wa.paletteImage],[js.linearHgr,wa.linearHgr],[js.hgrPage,wa.hgrPage]];
     for(const [a,b] of pairs)for(let i=0;i<a.length;i++)if(a[i]!==b[i]){count++;if(first<0)first=i;}
     const ok=count===0;
-    return {fixtureId:'WASM_JS_PARITY',status:ok?'pass':'fail',durationMs:nowMs()-t0,stages:{wasm:ok?'pass':'fail'},hashes:{hgrPage:sha256Bytes(wa.hgrPage)},note:ok?'WASM quantizer matches JavaScript byte-for-byte.':`WASM differs from JavaScript (${count} byte mismatches; first index ${first}).`};
+    return {fixtureId,status:ok?'pass':'fail',durationMs:nowMs()-t0,stages:{wasm:ok?'pass':'fail'},hashes:{hgrPage:sha256Bytes(wa.hgrPage)},note:ok?'WASM quantizer matches JavaScript byte-for-byte.':`WASM differs from JavaScript (${count} byte mismatches; first index ${first}).`};
   }catch(error){
-    return {fixtureId:'WASM_JS_PARITY',status:'reference-pending',durationMs:nowMs()-t0,stages:{wasm:'unavailable'},hashes:{},note:`WASM unavailable; JavaScript fallback remains active: ${String(error&&error.message||error)}`};
+    return {fixtureId,status:'reference-pending',durationMs:nowMs()-t0,stages:{wasm:'unavailable'},hashes:{},note:`WASM unavailable; JavaScript fallback remains active: ${String(error&&error.message||error)}`};
   }
 }
 
@@ -709,13 +741,13 @@ self.onmessage=async function(event){
       self.postMessage({type:'progress',requestId:msg.requestId,stage:'preprocessing',current:0,total:1});
       const p0=nowMs(),processedRGB=prepareSourceRGB(sourceRGB,msg.source.width,msg.source.height,settings),p1=nowMs();
       self.postMessage({type:'progress',requestId:msg.requestId,stage:'quantize',current:0,total:192});
-      const q0=nowMs(),backend=await quantizeWithBackend(processedRGB,settings,msg.randomSeed>>>0,msg.backend||'auto'),q=backend.output,q1=nowMs();
+      const q0=nowMs(),backend=await quantizeWithBackend(processedRGB,settings,msg.randomSeed>>>0,msg.backend||'auto'),q=clearUnusedHgrRows(backend.output,settings),q1=nowMs();
       self.postMessage({type:'progress',requestId:msg.requestId,stage:'quantize',current:192,total:192});
-      self.postMessage({type:'conversionResult',requestId:msg.requestId,metadata:{randomSeed:msg.randomSeed>>>0,outputWidth:280,outputHeight:192,histogramParity:settings.image.stretchHistogram?'approximation':'not-used',backendRequested:backend.backendRequested,backendUsed:backend.backendUsed,backendFallbackReason:backend.fallbackReason},timing:{preprocessingMs:p1-p0,quantizationMs:q1-q0,totalMs:nowMs()-t0},buffers:{processedRGB:processedRGB.buffer,paletteImage:q.paletteImage.buffer,linearHgr:q.linearHgr.buffer,hgrPage:q.hgrPage.buffer}},[processedRGB.buffer,q.paletteImage.buffer,q.linearHgr.buffer,q.hgrPage.buffer]);
+      self.postMessage({type:'conversionResult',requestId:msg.requestId,metadata:{randomSeed:msg.randomSeed>>>0,outputWidth:280,outputHeight:hgrTargetHeight(settings),histogramParity:settings.image.stretchHistogram?'approximation':'not-used',backendRequested:backend.backendRequested,backendUsed:backend.backendUsed,backendFallbackReason:backend.fallbackReason},timing:{preprocessingMs:p1-p0,quantizationMs:q1-q0,totalMs:nowMs()-t0},buffers:{processedRGB:processedRGB.buffer,paletteImage:q.paletteImage.buffer,linearHgr:q.linearHgr.buffer,hgrPage:q.hgrPage.buffer}},[processedRGB.buffer,q.paletteImage.buffer,q.linearHgr.buffer,q.hgrPage.buffer]);
     } else if(msg.type==='runTests'){
       const wanted=new Set(msg.groups||['core','quantizer']);let pass=0,fail=0,pending=0;
       for(const f of FIXTURES){if(!wanted.has(f.group))continue;const r=runFixture(f);if(r.status==='pass')pass++;else if(r.status==='reference-pending')pending++;else fail++;self.postMessage({type:'testResult',requestId:msg.requestId,...r});}
-      if(wanted.has('core')){const r=await runWasmParityFixture();if(r.status==='pass')pass++;else if(r.status==='reference-pending')pending++;else fail++;self.postMessage({type:'testResult',requestId:msg.requestId,...r});}
+      if(wanted.has('core'))for(const height of [192,160]){const r=await runWasmParityFixture(height);if(r.status==='pass')pass++;else if(r.status==='reference-pending')pending++;else fail++;self.postMessage({type:'testResult',requestId:msg.requestId,...r});}
       self.postMessage({type:'testSuiteComplete',requestId:msg.requestId,passed:pass,failed:fail,referencePending:pending});
     } else if(msg.type==='traceByte'){
       const rgb=new Uint8Array(msg.rgbBuffer);const result=traceByte(rgb,msg.settings,msg.randomSeed>>>0,msg.row|0,msg.byteColumn|0);
@@ -733,7 +765,7 @@ self.onmessage=async function(event){
 const $=id=>document.getElementById(id);
 const PALETTE=[[0,0,0],[20,245,60],[255,68,253],[255,255,255],[0,0,0],[255,106,60],[20,207,253],[255,255,255]];
 const PALNAME=['black','green','purple','white','black2','orange','blue','white2'];
-let settings={image:{greyscale:false,stretchHistogram:false,gamma:1.30,maxColorShift:1},scaling:{filter:'bilinear',fillMode:'default',horizontalNudge:0,verticalNudge:0,applePixelAspect:256/280},matching:{perceptual:false,lumaEmphasis:.80,perceptualR:.30,perceptualG:.52,perceptualB:.18},dither:{orderedMode:0,mapSize:2,orderedOffset:0,accumulateErrors:true,error:{A:1,B:2,C:2,D:2,E:1,F:1}}};
+let settings={image:{greyscale:false,stretchHistogram:false,gamma:1.30,maxColorShift:1},scaling:{filter:'bilinear',fillMode:'default',horizontalNudge:0,verticalNudge:0,applePixelAspect:256/280,targetHeight:192},matching:{perceptual:false,lumaEmphasis:.80,perceptualR:.30,perceptualG:.52,perceptualB:.18},dither:{orderedMode:0,mapSize:2,orderedOffset:0,accumulateErrors:true,error:{A:1,B:2,C:2,D:2,E:1,F:1}}};
 let source={fileName:'',width:0,height:0,rgb:null,bitmap:null,objectUrl:null,crop:null};
 // Keep the requested still-image crop in original-image pixels, separately from any temporary bounds clamping.
 let preferredSourceCrop=null;
@@ -1022,13 +1054,42 @@ async function loadFile(file){
   installImageSource(file.name,w,h,rgb,img,decoded.url,file.name+' — '+w+' × '+h);
  }catch(e){if(token===fileLoadVersion)errStatus('Unable to open image: '+e.message);}
 }
+/* CROP_TARGET_BEGIN */
+function currentTargetHeight(){return settings.scaling.targetHeight===160?160:192;}
+function refreshTargetControls(){
+ const height=currentTargetHeight();
+ $('targetFull').setAttribute('aria-pressed',String(height===192));
+ $('targetMixed').setAttribute('aria-pressed',String(height===160));
+ $('targetModeInfo').textContent=height===160?'Mixed HGR (4 text rows)':'Full HGR';
+ $('sourceProcessedTab').textContent='Processed 280×'+height;
+ $('outputHeading').textContent='Apple II HGR output — 280×'+height;
+}
+function setCropTarget(height){
+ if(height!==160&&height!==192)return;
+ if(height===currentTargetHeight())return;
+ settings.scaling.targetHeight=height;
+ refreshTargetControls();
+ clearTimeout(autoTimer);
+ // Let an in-flight camera request finish so the pump can schedule the next frame.
+ if(!camera.active)currentRequest=++requestId;
+ $('progress').hidden=true;
+ result=null;drawSource();drawOutput();
+ markDirty('Crop target changed — output is not current.');
+}
+function sizePreview(canvas,wrap,height){
+ if(canvas.height!==height)canvas.height=height;
+ wrap.style.aspectRatio='280 / '+height;
+}
+/* CROP_TARGET_END */
+
 function drawSource(){
  const c=$('sourceCanvas'),v=$('cameraVideo'),showVideo=camera.active&&sourceView==='original';
  v.hidden=!showVideo;c.hidden=showVideo;
  v.style.display=showVideo?'block':'none';c.style.display=showVideo?'none':'block';
+ sizePreview(c,$('dropZone'),sourceView==='original'?192:currentTargetHeight());
  drawCropOverlay();
  if(showVideo)return;
- const x=c.getContext('2d');x.imageSmoothingEnabled=true;x.fillStyle='#000';x.fillRect(0,0,280,192);
+ const x=c.getContext('2d');x.imageSmoothingEnabled=true;x.fillStyle='#000';x.fillRect(0,0,c.width,c.height);
  if(sourceView==='original'&&source.rgb&&source.width&&source.height){drawSourceRgbPreview(c,source.rgb,source.width,source.height);}
  else if(result){drawRGB(result.processedRGB,c);}
 }
@@ -1041,8 +1102,8 @@ function drawSourceRgbPreview(canvas,rgb,w,h){
  const g=sourcePreviewGeometry(w,h,canvas.width,canvas.height);
  x.drawImage(tmp,g.x,g.y,g.width,g.height);
 }
-function drawRGB(rgb,canvas){const ctx=canvas.getContext('2d'),im=ctx.createImageData(280,192);for(let i=0,p=0;i<rgb.length;i+=3,p+=4){im.data[p]=rgb[i];im.data[p+1]=rgb[i+1];im.data[p+2]=rgb[i+2];im.data[p+3]=255;}ctx.putImageData(im,0,0);}
-function drawOutput(){const c=$('outputCanvas'),ctx=c.getContext('2d');ctx.fillStyle='#000';ctx.fillRect(0,0,280,192);if(!result)return;const im=ctx.createImageData(280,192);for(let y=0;y<192;y++)for(let x=0;x<280;x++){const p=y*280+x,o=p*4;let r=0,g=0,b=0;if(outputView==='color'){[r,g,b]=PALETTE[result.paletteImage[p]];}else{const byte=result.linearHgr[y*40+Math.floor(x/7)],on=(byte>>(x%7))&1;if(outputView==='green'){g=on?255:0;}else{r=g=b=on?255:0;}}im.data[o]=r;im.data[o+1]=g;im.data[o+2]=b;im.data[o+3]=255;}ctx.putImageData(im,0,0);}
+function drawRGB(rgb,canvas){const ctx=canvas.getContext('2d'),im=ctx.createImageData(canvas.width,canvas.height);for(let i=0,p=0;i<canvas.width*canvas.height*3;i+=3,p+=4){im.data[p]=rgb[i];im.data[p+1]=rgb[i+1];im.data[p+2]=rgb[i+2];im.data[p+3]=255;}ctx.putImageData(im,0,0);}
+function drawOutput(){const c=$('outputCanvas'),height=currentTargetHeight();sizePreview(c,$('outputWrap'),height);const ctx=c.getContext('2d');ctx.fillStyle='#000';ctx.fillRect(0,0,280,height);if(!result)return;const im=ctx.createImageData(280,height);for(let y=0;y<height;y++)for(let x=0;x<280;x++){const p=y*280+x,o=p*4;let r=0,g=0,b=0;if(outputView==='color'){[r,g,b]=PALETTE[result.paletteImage[p]];}else{const byte=result.linearHgr[y*40+Math.floor(x/7)],on=(byte>>(x%7))&1;if(outputView==='green'){g=on?255:0;}else{r=g=b=on?255:0;}}im.data[o]=r;im.data[o+1]=g;im.data[o+2]=b;im.data[o+3]=255;}ctx.putImageData(im,0,0);}
 async function startCamera(){
  if(camera.active)return;
  ++fileLoadVersion;ConvertHGRGifPicker.close();
@@ -1095,7 +1156,7 @@ function backendDescription(metadata){
  $('backendStatus').textContent=text;
  return ` — ${used==='wasm'?'WASM':'JavaScript'}${fallback?' fallback':''}`;
 }
-worker.onmessage=e=>{const m=e.data;if(m.requestId&&m.requestId!==currentRequest&&m.type!=='testResult'&&m.type!=='testSuiteComplete')return;if(m.type==='progress'){if(!camera.active){$('progress').hidden=false;$('progress').value=m.stage==='quantize'?m.current:0;}}else if(m.type==='conversionResult'){const live=camera.active&&m.requestId===camera.requestId,settingsCurrent=!live||camera.requestRevision===camera.settingsRevision;result={processedRGB:new Uint8Array(m.buffers.processedRGB),paletteImage:new Uint8Array(m.buffers.paletteImage),linearHgr:new Uint8Array(m.buffers.linearHgr),hgrPage:new Uint8Array(m.buffers.hgrPage),metadata:m.metadata,timing:m.timing};$('progress').hidden=true;$('convertBtn').disabled=camera.active||!source.rgb;const backendText=backendDescription(m.metadata);if(live){recordCameraCompletion();if(settingsCurrent)cleanStatus(`Live HGR — ${m.timing.totalMs.toFixed(1)} ms per conversion${backendText}${m.metadata.histogramParity==='approximation'?' — histogram compatibility approximation active':''}.`);else{$('status').className='status dirty';$('status').textContent='Live HGR updating with changed settings…';}drawSource();drawOutput();cameraPump.complete();}else{cleanStatus(`Converted in ${m.timing.totalMs.toFixed(1)} ms${backendText}${m.metadata.histogramParity==='approximation'?' — histogram compatibility approximation active':''}.`);drawSource();drawOutput();}}else if(m.type==='error'){const live=camera.active&&m.requestId===camera.requestId;errStatus(`${m.stage}: ${m.message}`);$('progress').hidden=true;$('convertBtn').disabled=camera.active||!source.rgb;if(live){cameraPump.stop();}}else if(m.type==='testResult'){addTestRow(m);}else if(m.type==='testSuiteComplete'){const s=$('testSummary');s.className='status '+(m.failed?'error':m.referencePending?'dirty':'good');s.textContent=`${m.passed} passed, ${m.failed} failed, ${m.referencePending||0} reference pending.`;} };
+worker.onmessage=e=>{const m=e.data;if(m.requestId&&m.requestId!==currentRequest&&m.type!=='testResult'&&m.type!=='testSuiteComplete')return;if(m.type==='progress'){if(!camera.active){$('progress').hidden=false;$('progress').value=m.stage==='quantize'?m.current:0;}}else if(m.type==='conversionResult'){const live=camera.active&&m.requestId===camera.requestId,settingsCurrent=!live||camera.requestRevision===camera.settingsRevision;if(m.metadata.outputHeight!==currentTargetHeight()){if(live)cameraPump.complete();return;}result={processedRGB:new Uint8Array(m.buffers.processedRGB),paletteImage:new Uint8Array(m.buffers.paletteImage),linearHgr:new Uint8Array(m.buffers.linearHgr),hgrPage:new Uint8Array(m.buffers.hgrPage),metadata:m.metadata,timing:m.timing};$('progress').hidden=true;$('convertBtn').disabled=camera.active||!source.rgb;const backendText=backendDescription(m.metadata);if(live){recordCameraCompletion();if(settingsCurrent)cleanStatus(`Live HGR — ${m.timing.totalMs.toFixed(1)} ms per conversion${backendText}${m.metadata.histogramParity==='approximation'?' — histogram compatibility approximation active':''}.`);else{$('status').className='status dirty';$('status').textContent='Live HGR updating with changed settings…';}drawSource();drawOutput();cameraPump.complete();}else{cleanStatus(`Converted in ${m.timing.totalMs.toFixed(1)} ms${backendText}${m.metadata.histogramParity==='approximation'?' — histogram compatibility approximation active':''}.`);drawSource();drawOutput();}}else if(m.type==='error'){const live=camera.active&&m.requestId===camera.requestId;errStatus(`${m.stage}: ${m.message}`);$('progress').hidden=true;$('convertBtn').disabled=camera.active||!source.rgb;if(live){cameraPump.stop();}}else if(m.type==='testResult'){addTestRow(m);}else if(m.type==='testSuiteComplete'){const s=$('testSummary');s.className='status '+(m.failed?'error':m.referencePending?'dirty':'good');s.textContent=`${m.passed} passed, ${m.failed} failed, ${m.referencePending||0} reference pending.`;} };
 
 function downloadBlob(bytes,name,type='application/octet-stream'){const u=URL.createObjectURL(new Blob([bytes],{type})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}
 function saveHgr(){if(result&&!dirty)downloadBlob(result.hgrPage,exportBaseName()+'.HGR');}
@@ -1113,7 +1174,7 @@ function readSettingsPayload(payload){
  const raw=object(payload.settings,'settings'),im=object(raw.image,'image'),sc=object(raw.scaling,'scaling'),ma=object(raw.matching,'matching'),di=object(raw.dither,'dither'),er=object(di.error,'dither.error');
  const clean={
   image:{greyscale:bool(im.greyscale,'greyscale'),stretchHistogram:bool(im.stretchHistogram,'stretchHistogram'),gamma:number(im.gamma,0,5,'gamma'),maxColorShift:number(im.maxColorShift,0,100,'maxColorShift')},
-  scaling:{filter:choice(sc.filter,['box','gaussian','hamming','blackman','bilinear'],'filter'),fillMode:choice(sc.fillMode,['default','top-left','middle','bottom-right'],'fillMode'),horizontalNudge:number(sc.horizontalNudge,-7,7,'horizontalNudge',true),verticalNudge:number(sc.verticalNudge,-2147483648,2147483647,'verticalNudge',true),applePixelAspect:sc.applePixelAspect===undefined?256/280:number(sc.applePixelAspect,0.000001,10,'applePixelAspect')},
+  scaling:{filter:choice(sc.filter,['box','gaussian','hamming','blackman','bilinear'],'filter'),fillMode:choice(sc.fillMode,['default','top-left','middle','bottom-right'],'fillMode'),horizontalNudge:number(sc.horizontalNudge,-7,7,'horizontalNudge',true),verticalNudge:number(sc.verticalNudge,-2147483648,2147483647,'verticalNudge',true),applePixelAspect:sc.applePixelAspect===undefined?256/280:number(sc.applePixelAspect,0.000001,10,'applePixelAspect'),targetHeight:sc.targetHeight===undefined?192:choice(sc.targetHeight,[160,192],'targetHeight')},
   matching:{perceptual:bool(ma.perceptual,'perceptual'),lumaEmphasis:number(ma.lumaEmphasis,0,5,'lumaEmphasis'),perceptualR:number(ma.perceptualR,0,1,'perceptualR'),perceptualG:number(ma.perceptualG,0,1,'perceptualG'),perceptualB:number(ma.perceptualB,0,1,'perceptualB')},
   dither:{orderedMode:choice(di.orderedMode,[0,1,2],'orderedMode'),mapSize:choice(di.mapSize,[2,4],'mapSize'),orderedOffset:number(di.orderedOffset,0,16,'orderedOffset',true),accumulateErrors:bool(di.accumulateErrors,'accumulateErrors'),error:{}}
  };
@@ -1166,10 +1227,11 @@ function applyLoadedSettings(payload){
    }
   }
  }
- refreshCropControls();syncSettings();
+ refreshCropControls();refreshTargetControls();syncSettings();
  clearTimeout(autoTimer);
  if(camera.active){
   if(!$('autoConvert').checked){cameraPump.stop();camera.requestId=0;currentRequest=++requestId;}
+  result=null;drawSource();drawOutput();
   markDirty('Settings loaded.');
   if($('autoConvert').checked)cameraPump.start();
  }else{
@@ -1185,9 +1247,9 @@ async function loadSettingsFile(file){
 }
 
 function saveSettings(){syncSettings();const payload={schemaVersion:1,type:'RetroAppleJS.ConvertHGR.settings',tool:'ConvertHGR Core — Browser Parity Port',exportedAt:new Date().toISOString(),sourceMode:camera.active?'camera':source.rgb?'image':'none',ui:{conversionBackend:$('conversionBackend').value,autoConvert:$('autoConvert').checked},settings:JSON.parse(JSON.stringify(settings))};downloadBlob(JSON.stringify(payload,null,2)+'\n',exportBaseName()+'-settings.json','application/json');}
-function savePng(){if(!result||dirty)return;const exportName=exportBaseName()+'-HGR.png',c=document.createElement('canvas');c.width=280;c.height=192;const old=outputView;outputView='color';const ctx=c.getContext('2d'),im=ctx.createImageData(280,192);for(let p=0,o=0;p<result.paletteImage.length;p++,o+=4){const q=PALETTE[result.paletteImage[p]];im.data[o]=q[0];im.data[o+1]=q[1];im.data[o+2]=q[2];im.data[o+3]=255;}ctx.putImageData(im,0,0);outputView=old;c.toBlob(b=>downloadBlob(b,exportName,'image/png'),'image/png');}
+function savePng(){if(!result||dirty)return;const exportName=exportBaseName()+'-HGR.png',c=document.createElement('canvas');c.width=280;c.height=currentTargetHeight();const old=outputView;outputView='color';const ctx=c.getContext('2d'),im=ctx.createImageData(c.width,c.height);for(let p=0,o=0;p<c.width*c.height;p++,o+=4){const q=PALETTE[result.paletteImage[p]];im.data[o]=q[0];im.data[o+1]=q[1];im.data[o+2]=q[2];im.data[o+3]=255;}ctx.putImageData(im,0,0);outputView=old;c.toBlob(b=>downloadBlob(b,exportName,'image/png'),'image/png');}
 function hgrOffset(y,b){return ((y&7)<<10)+(((y>>3)&7)<<7)+Math.floor(y/64)*40+b;}
-function inspect(ev){if(!result)return;const r=$('outputCanvas').getBoundingClientRect(),x=Math.max(0,Math.min(279,Math.floor((ev.clientX-r.left)*280/r.width))),y=Math.max(0,Math.min(191,Math.floor((ev.clientY-r.top)*192/r.height))),p=y*280+x,o=p*3,bc=Math.floor(x/7),bv=result.linearHgr[y*40+bc],pi=result.paletteImage[p];$('ixy').textContent=`${x}, ${y}`;$('irgb').textContent=`${result.processedRGB[o]}, ${result.processedRGB[o+1]}, ${result.processedRGB[o+2]}`;$('ipal').textContent=`${pi} ${PALNAME[pi]}`;$('ibyte').textContent=`$${bv.toString(16).padStart(2,'0').toUpperCase()}  bits=${Array.from({length:7},(_,i)=>(bv>>i)&1).join('')}`;$('iphase').textContent=String((bv>>7)&1);$('ioffset').textContent=`$${hgrOffset(y,bc).toString(16).padStart(4,'0').toUpperCase()}`;}
+function inspect(ev){if(!result)return;const r=$('outputCanvas').getBoundingClientRect(),x=Math.max(0,Math.min(279,Math.floor((ev.clientX-r.left)*280/r.width))),y=Math.max(0,Math.min(currentTargetHeight()-1,Math.floor((ev.clientY-r.top)*currentTargetHeight()/r.height))),p=y*280+x,o=p*3,bc=Math.floor(x/7),bv=result.linearHgr[y*40+bc],pi=result.paletteImage[p];$('ixy').textContent=`${x}, ${y}`;$('irgb').textContent=`${result.processedRGB[o]}, ${result.processedRGB[o+1]}, ${result.processedRGB[o+2]}`;$('ipal').textContent=`${pi} ${PALNAME[pi]}`;$('ibyte').textContent=`$${bv.toString(16).padStart(2,'0').toUpperCase()}  bits=${Array.from({length:7},(_,i)=>(bv>>i)&1).join('')}`;$('iphase').textContent=String((bv>>7)&1);$('ioffset').textContent=`$${hgrOffset(y,bc).toString(16).padStart(4,'0').toUpperCase()}`;}
 function addTestRow(m){const tr=document.createElement('tr'),status=m.status==='pass'?'pass':m.status==='fail'?'fail':'pending',hash=m.hashes?.hgrPage||'';tr.innerHTML=`<td>${m.fixtureId}</td><td class="${status}">${m.status}</td><td>${m.durationMs.toFixed(1)} ms</td><td title="${hash}">${hash.slice(0,16)}${hash?'…':''}</td>`;$('testBody').appendChild(tr);}
 function runTests(groups){$('testBody').innerHTML='';$('testSummary').className='status';$('testSummary').textContent='Running…';const id=++requestId;worker.postMessage({type:'runTests',requestId:id,groups});}
 
@@ -1198,6 +1260,7 @@ for(const id of Object.keys(cropFields)){
  $(id).addEventListener('change',()=>readCropField(id,true));
 }
 $('cropReset').onclick=()=>applySourceCrop(null);
+$('targetFull').onclick=()=>setCropTarget(192);$('targetMixed').onclick=()=>setCropTarget(160);
 const cropOverlay=$('cropOverlay');
 cropOverlay.addEventListener('pointerdown',beginCropDrag);
 cropOverlay.addEventListener('pointermove',moveCropDrag);
@@ -1212,7 +1275,7 @@ $('xMinus').onclick=e=>nudge('x',-1,e);$('xPlus').onclick=e=>nudge('x',1,e);$('y
 ['perceptual','luma','weightR','weightG','weightB','colorShift','greyscale','histogram','gamma','fillMode','filter','errorMode','orderedOffset'].forEach(id=>$(id).addEventListener('input',()=>{syncSettings();markDirty();}));document.querySelectorAll('.errcoef').forEach(e=>e.addEventListener('input',()=>{syncSettings();markDirty();}));$('autoConvert').onchange=()=>{const enabled=$('autoConvert').checked;if(camera.active){if(enabled){cameraPump.start();$('status').className='status';$('status').textContent='Live HGR auto-convert resumed.';}else{cameraPump.stop();camera.requestId=0;currentRequest=++requestId;$('status').className='status';$('status').textContent='Camera active — Auto-convert is off.';}return;}if(enabled&&dirty&&source.rgb)convertNow();};
 $('conversionBackend').onchange=()=>{markDirty('Conversion backend changed — output is not current.');};
 $('runCoreTests').onclick=()=>runTests(['core']);$('runQuantTests').onclick=()=>runTests(['quantizer']);$('runAllTests').onclick=()=>runTests(['core','quantizer']);$('clearTests').onclick=()=>{$('testBody').innerHTML='';$('testSummary').textContent='No tests run.';};
-for(const [k,v] of Object.entries(settings.dither.error))document.querySelector(`.errcoef[data-k="${k}"]`).value=v;updateControlState();$('cameraStartBtn').disabled=!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);window.addEventListener('beforeunload',()=>{ConvertHGRGifPicker.close();cameraPump.stop();camera.stream?.getTracks().forEach(t=>t.stop());if(source.objectUrl)URL.revokeObjectURL(source.objectUrl);worker.terminate();URL.revokeObjectURL(workerUrl);});
+for(const [k,v] of Object.entries(settings.dither.error))document.querySelector(`.errcoef[data-k="${k}"]`).value=v;updateControlState();refreshTargetControls();$('cameraStartBtn').disabled=!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);window.addEventListener('beforeunload',()=>{ConvertHGRGifPicker.close();cameraPump.stop();camera.stream?.getTracks().forEach(t=>t.stop());if(source.objectUrl)URL.revokeObjectURL(source.objectUrl);worker.terminate();URL.revokeObjectURL(workerUrl);});
 })();
 </script>
 
