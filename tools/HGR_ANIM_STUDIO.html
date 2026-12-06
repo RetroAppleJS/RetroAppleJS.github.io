@@ -42,7 +42,7 @@
   </section>
   <section class="panel" style="margin-bottom:12px" aria-label="Binary export">
     <div class="row"><h2 style="margin:0 auto 0 0">Binary export</h2><button id="analyzeBinary" type="button" disabled>Analyze binary size</button></div>
-    <p class="small">Includes the initial 8 KB HGR page and adaptive per-transition updates. Only selected bytes may be changed; identical writes may be omitted. Loop closure is checked against the initial page.</p>
+    <p class="small">Starts with the initial 8 KB HGR page, followed by the animation header and adaptive per-transition updates. BLOAD at $2000 places animation data at $4000. Only selected bytes may be changed; identical writes may be omitted. Loop closure is checked against the initial page.</p>
     <div id="binaryReport" class="small" role="status" aria-live="polite">—</div>
     <details id="binaryDetails" hidden><summary>Transition encoding details</summary><div style="overflow:auto"><table class="binaryTable"><thead><tr><th>Transition</th><th>Selected</th><th>Different</th><th>Written</th><th>Encoding</th><th>Record bytes</th><th>Target mismatch</th></tr></thead><tbody id="binaryRows"></tbody></table></div></details>
   </section>
@@ -255,7 +255,7 @@ function projectJSONParts(animation,settings,edits){
  return parts;
 }
 /* HGR_BINARY_EXPORT_BEGIN */
-// HGRA v1. All multibyte integers are little-endian. See docs/HGR_ANIMATION_BINARY.md.
+// HGRA v2: raw HGR page first, animation header at offset $2000. All multibyte integers are little-endian. See docs/HGR_ANIMATION_BINARY.md.
 const HGRA_HEADER_BYTES=16,HGRA_RECORD_BYTES=7;
 const HGRA_MODE={EMPTY:0,RUNS:1,BITMAP:2,XY:3};
 const HGRA_MODE_NAMES=['No writes','Packed runs','Byte bitmap','X/Y mask'];
@@ -371,9 +371,9 @@ function buildHgraBinary(animation,settings,edits){
  const height=animation.height,g=snapshot.verticalGranularity,initial=animation.frames[0].hgr;
  if(animation.frames.length>0xffffffff)throw new Error('Too many animation frames.');
  const header=new Uint8Array(HGRA_HEADER_BYTES);
- header.set([0x48,0x47,0x52,0x41,1,height,snapshot.loopAnimation?1:0,g]);
+ header.set([0x48,0x47,0x52,0x41,2,height,snapshot.loopAnimation?1:0,g]);
  putLE32(header,8,animation.frames.length);putLE32(header,12,hgraDelay(animation.frames[0]));
- const parts=[header,initial],displayed=initial.slice(),decoded=initial.slice(),records=[];
+ const parts=[initial,header],displayed=initial.slice(),decoded=initial.slice(),records=[];
  let bytes=HGRA_HEADER_BYTES+PAGE_BYTES,totalSelected=0,totalDifferent=0,totalWritten=0;
  for(let i=0;i<studio.transitions.length;i++){
   const t=studio.transitions[i],target=transitionFrames(animation,i+1).current;
@@ -612,8 +612,13 @@ function diffPreview(diff,mask,height,showMask){
   const maxMismatch=result.records.reduce((max,r)=>Math.max(max,r.targetMismatch),0);
   const summary=result.bytes.toLocaleString('en-US')+' B ('+(result.bytes/1024).toFixed(2)+' KiB) · initial page 8,192 B · '+n+' records / '+delta.toLocaleString('en-US')+' B · '+result.totalWritten.toLocaleString('en-US')+' writes. Largest target mismatch: '+maxMismatch+' visible HGR bytes.';
   const loop=result.loopMismatch===null?'':result.loopMismatch===0?' Loop returns exactly to the initial visible HGR image.':' Warning: loop closure leaves '+result.loopMismatch+' visible HGR bytes different from the initial image; excluded bytes were not overridden.';
-  $('binaryReport').textContent=summary+loop;
-  $('binaryReport').classList.toggle('error',result.loopMismatch>0);
+  const animationBytes=result.bytes-PAGE_BYTES;
+  const capacity=animationBytes<=PAGE_BYTES
+   ?' Animation data fits in HGR page 2 ($4000–$5FFF): '+animationBytes.toLocaleString('en-US')+' / 8,192 B.'
+   :' Warning: animation data exceeds HGR page 2 by '+(animationBytes-PAGE_BYTES).toLocaleString('en-US')+' bytes. Loading at $2000 extends beyond $5FFF; check available RAM before BLOAD.';
+  const addressLimit=result.bytes>0xE000?' The file also exceeds the 16-bit address space when loaded at $2000.':'';
+  $('binaryReport').textContent=summary+loop+capacity+addressLimit;
+  $('binaryReport').classList.toggle('error',result.loopMismatch>0||animationBytes>PAGE_BYTES);
   const body=$('binaryRows');body.textContent='';
   for(const record of result.records){
    const tr=document.createElement('tr');
