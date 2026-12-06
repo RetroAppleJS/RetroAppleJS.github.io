@@ -7,6 +7,7 @@
 <style>
 :root{color-scheme:dark;--bg:#111418;--panel:#1a1f25;--border:#39424e;--text:#e7edf4;--muted:#aeb8c5;--accent:#79d2ff;--bad:#ff8080}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button,input,select{font:inherit;color:inherit;background:#171c22;border:1px solid var(--border);border-radius:6px;padding:7px 10px}button{cursor:pointer}button:disabled,input:disabled,select:disabled{opacity:.45;cursor:not-allowed}button:hover:not(:disabled){border-color:var(--accent)}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}input[type=range]{padding:0;accent-color:var(--accent);width:100%;min-width:100px}a{color:var(--accent)}[hidden]{display:none!important}.app{max-width:1380px;margin:auto;padding:16px}.topbar,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.topbar{margin-bottom:14px}.topbar h1{font-size:23px;margin:0 auto 0 0}.panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;min-width:0}.panel h2{font-size:16px;margin:0 0 8px}.panel p{margin:7px 0}.small{font-size:12px;color:var(--muted)}.status{margin:10px 0 0;overflow-wrap:anywhere}.error{color:var(--bad)}.controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin-bottom:12px}.slider{display:grid;grid-template-columns:auto minmax(100px,1fr) 42px;align-items:center;gap:10px;margin:8px 0}output,.number{font-variant-numeric:tabular-nums}.slider output{color:var(--accent);font-weight:600;text-align:right}.slider label{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}.canvasWrap{background:#000;border:1px solid var(--border);border-radius:6px;overflow:hidden}.canvasWrap canvas{display:block;width:100%;height:auto;image-rendering:pixelated}.legend{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;color:var(--muted);font-size:12px}.swatch{display:inline-block;width:11px;height:11px;border:1px solid #b2b9c3;margin-right:4px;vertical-align:-1px}.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}.stat{padding:9px;border:1px solid var(--border);border-radius:6px}.stat strong{font-size:19px;font-variant-numeric:tabular-nums;display:block}.stat span{font-size:12px;color:var(--muted)}.inspector{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;min-height:36px;color:var(--muted)}.fileInfo{overflow-wrap:anywhere}.transitionLabel{font-weight:600;color:var(--accent)}.bar{height:5px;border-radius:4px;background:#303842;overflow:hidden}.bar>div{height:100%;background:var(--accent);width:0}.hint{margin:10px 0;color:var(--muted);font-size:12px}@media(max-width:780px){.controls,.grid{grid-template-columns:1fr}.topbar h1{width:100%}}
+.maskTools{margin:8px 0}.maskTools button[aria-pressed="true"]{border-color:var(--accent);background:#263443}.maskTools button{padding:5px 9px}.maskEditInfo{min-height:1.5em}.maskBrush{cursor:crosshair;touch-action:none}.rasterInfo{margin:7px 0;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -23,11 +24,14 @@
     <div>
       <h2>RGB difference threshold</h2>
       <div class="slider"><label for="threshold">Threshold</label><input id="threshold" type="range" min="0" max="255" value="16" step="1" disabled><output id="thresholdValue" for="threshold">16</output></div>
-      <div class="small">A byte is changing when any of its seven pixels has an RGB channel difference greater than the threshold. Unchanged bytes are rendered at 50% brightness.</div>
+      <div class="small">A byte is changing when any of its seven pixels has an RGB channel difference greater than the threshold.</div>
+      <div class="row"><label for="verticalGranularity">Vertical granularity</label><select id="verticalGranularity" disabled><option value="1">1 scanline</option><option value="2">2 scanlines</option><option value="4" selected>4 scanlines</option><option value="8">8 scanlines</option></select></div>
+      <div class="small">Automatic selection uses the intersections of the active horizontal byte columns and vertical groups. Manual edits override this selection.</div>
+      <div id="rasterInfo" class="small rasterInfo">—</div>
       <div class="stats">
-        <div class="stat"><strong id="changedCount">—</strong><span>Changing bytes</span></div>
-        <div class="stat"><strong id="unchangedCount">—</strong><span>Unchanged bytes</span></div>
-        <div class="stat"><strong id="changedPercent">—</strong><span>Changing area</span></div>
+        <div class="stat"><strong id="changedCount">—</strong><span>Included bytes</span></div>
+        <div class="stat"><strong id="unchangedCount">—</strong><span>Excluded bytes</span></div>
+        <div class="stat"><strong id="changedPercent">—</strong><span>Included area</span></div>
       </div>
       <div class="bar" aria-hidden="true"><div id="changeBar"></div></div>
     </div>
@@ -42,12 +46,14 @@
     </section>
     <section class="panel">
       <div class="row"><h2 style="margin-right:auto">Rendered HGR — changing bytes</h2><label class="small"><input id="highlight" type="checkbox" checked disabled> Highlight changes</label></div>
+      <div class="row maskTools" role="group" aria-label="Manual HGR mask tools"><button id="includeTool" type="button" aria-pressed="false" disabled>+ Include</button><button id="excludeTool" type="button" aria-pressed="false" disabled>− Exclude</button><button id="undoMaskEdit" type="button" disabled>Undo</button><button id="resetMaskEdits" type="button" disabled>Reset edits</button></div>
+      <div class="small maskEditInfo" id="maskEditInfo">Select a tool, then click or drag on the HGR image.</div>
       <div class="canvasWrap"><canvas id="hgrCanvas" width="280" height="192" aria-label="Current HGR image with unchanged byte groups dimmed"></canvas></div>
-      <div class="legend"><span><span class="swatch" style="background:#808080"></span>Unchanged: 50%</span><span><span class="swatch" style="background:#fff"></span>Changing: 100%</span></div>
+      <div class="legend"><span><span class="swatch" style="background:#808080"></span>Excluded: 50%</span><span><span class="swatch" style="background:#fff"></span>Included: 100%</span></div>
       <div id="inspector" class="inspector">Move over either map to inspect a seven-pixel byte group.</div>
     </section>
   </div>
-  <p class="hint">Transitions compare consecutive selected frames, in the order stored in the JSON file. The first frame is the initial reference; no last-to-first transition or sprite serialization is performed.</p>
+  <p class="hint">Transitions compare consecutive selected frames, in the order stored in the JSON file. Manual edits are stored separately per transition for the current session, survive threshold and granularity changes, and take priority over automatic raster intersections. The first frame is the initial reference; no last-to-first transition or sprite serialization is performed.</p>
 </main>
 <script>
 'use strict';
@@ -105,6 +111,53 @@ function thresholdByteMap(byteMax,threshold){
  for(let i=0;i<byteMax.length;i++)if(byteMax[i]>threshold){mask[i]=1;changed++;}
  return {mask,changed,unchanged:mask.length-changed};
 }
+// Project byte-level threshold candidates onto independent X/Y masks.
+// Manual byte overrides are applied after projection so exclusions cannot
+// be reintroduced by the Cartesian product.
+function projectRasterMask(candidate,height,granularity){
+ if(![1,2,4,8].includes(granularity)||candidate.length!==BYTES_PER_ROW*height)throw new Error('Invalid raster dimensions.');
+ const columns=new Uint8Array(BYTES_PER_ROW),rows=new Uint8Array(Math.ceil(height/granularity));
+ for(let y=0;y<height;y++)for(let b=0;b<BYTES_PER_ROW;b++){
+  if(candidate[y*BYTES_PER_ROW+b]){columns[b]=1;rows[Math.floor(y/granularity)]=1;}
+ }
+ const mask=new Uint8Array(candidate.length);
+ let changed=0;
+ for(let y=0;y<height;y++)if(rows[Math.floor(y/granularity)])for(let b=0;b<BYTES_PER_ROW;b++)if(columns[b]){mask[y*BYTES_PER_ROW+b]=1;changed++;}
+ return {mask,changed,columns,rows,headerBytes:Math.ceil(columns.length/8)+Math.ceil(rows.length/8)};
+}
+function applyManualMask(projected,overrides){
+ const mask=projected.slice();let changed=0,includes=0,excludes=0,exceptions=0;
+ for(let i=0;i<mask.length;i++){
+  const edit=overrides?overrides[i]:0;
+  if(edit===1){mask[i]=1;includes++;}
+  else if(edit===-1){mask[i]=0;excludes++;}
+  if(mask[i]!==projected[i])exceptions++;
+  changed+=mask[i];
+ }
+ return {mask,changed,unchanged:mask.length-changed,includes,excludes,exceptions};
+}
+// Paint a line through raster cells, avoiding gaps between pointer events.
+function walkRasterCells(a,b,visit){
+ let x=a.b,y=a.group;
+ const dx=Math.abs(b.b-x),dy=-Math.abs(b.group-y),sx=x<b.b?1:-1,sy=y<b.group?1:-1;
+ let err=dx+dy;
+ for(;;){
+  visit(x,y);
+  if(x===b.b&&y===b.group)break;
+  const e=2*err;if(e>=dy){err+=dy;x+=sx;}if(e<=dx){err+=dx;y+=sy;}
+ }
+}
+function paintRasterCell(overrides,height,granularity,b,group,value,undo){
+ if(b<0||b>=BYTES_PER_ROW||group<0||group>=Math.ceil(height/granularity))return false;
+ let changed=false;
+ for(let y=group*granularity;y<Math.min(height,(group+1)*granularity);y++){
+  const i=y*BYTES_PER_ROW+b;
+  if(overrides[i]===value)continue;
+  if(!undo.has(i))undo.set(i,overrides[i]);
+  overrides[i]=value;changed=true;
+ }
+ return changed;
+}
 // Same artifact-colour lookup as res/EMU_DEVICE_video_canvas.js hgr_PixelColor,
 // sampled at each pixel with the phase bit of its own native HGR byte.
 const HGR_PALETTE=[
@@ -154,13 +207,25 @@ function diffPreview(diff,mask,height,showMask){
 (function(){
  const $=id=>document.getElementById(id);
  let animation=null,position=1,transition=null,byteState=null,loadToken=0,loading=false;
+ let manualEdits=new Map(),paintMode=0,stroke=null;
+ const granularity=()=>Number($('verticalGranularity').value);
+ function currentEdits(create=false){
+  if(!manualEdits.has(position)&&create)manualEdits.set(position,{overrides:new Int8Array(BYTES_PER_ROW*animation.height),history:[]});
+  return manualEdits.get(position);
+ }
  const canvasIds=['previousCanvas','currentCanvas','diffCanvas','hgrCanvas'];
  function status(text,error=false){$('status').textContent=text;$('status').classList.toggle('error',error);}
  function controls(){
   const ready=!!animation&&!loading;
   $('prevBtn').disabled=!ready||position<=1;
   $('nextBtn').disabled=!ready||position>=animation.frames.length-1;
-  for(const id of ['frameSlider','threshold','byteMask','highlight'])$(id).disabled=!ready;
+  for(const id of ['frameSlider','threshold','byteMask','highlight','verticalGranularity','includeTool','excludeTool'])$(id).disabled=!ready;
+  const edits=currentEdits();
+  $('undoMaskEdit').disabled=!ready||!edits?.history.length;
+  $('resetMaskEdits').disabled=!ready||!edits?.overrides.some(v=>v!==0);
+  $('includeTool').setAttribute('aria-pressed',String(paintMode===1));
+  $('excludeTool').setAttribute('aria-pressed',String(paintMode===-1));
+  $('hgrCanvas').classList.toggle('maskBrush',ready&&paintMode!==0);
  }
  function putRGBA(id,rgba){
   const canvas=$(id),ctx=canvas.getContext('2d'),im=ctx.createImageData(WIDTH,animation.height);
@@ -174,7 +239,12 @@ function diffPreview(diff,mask,height,showMask){
  function renderThreshold(){
   $('thresholdValue').textContent=$('threshold').value;
   if(!transition)return;
-  byteState=thresholdByteMap(transition.byteMax,Number($('threshold').value));
+  const candidate=thresholdByteMap(transition.byteMax,Number($('threshold').value));
+  const projection=projectRasterMask(candidate.mask,animation.height,granularity());
+  byteState={...applyManualMask(projection.mask,currentEdits()?.overrides),projection};
+  $('rasterInfo').textContent='Automatic raster: '+projection.columns.reduce((a,b)=>a+b,0)+' active columns × '+projection.rows.reduce((a,b)=>a+b,0)+' active groups · '+projection.headerBytes+' B X/Y mask · '+projection.changed.toLocaleString('en-US')+' projected bytes ('+candidate.changed.toLocaleString('en-US')+' threshold candidates).';
+  $('maskEditInfo').textContent=(paintMode===1?'Include tool: ':paintMode===-1?'Exclude tool: ':'Select a tool, then ')+'click or drag on the HGR image. '+byteState.includes+' forced-in, '+byteState.excludes+' forced-out bytes.'+(byteState.exceptions?' '+byteState.exceptions+' exceptions to the automatic raster.':'');
+  controls();
   const {mask,changed,unchanged}=byteState,percent=100*changed/mask.length;
   $('changedCount').textContent=changed.toLocaleString('en-US');
   $('unchangedCount').textContent=unchanged.toLocaleString('en-US');
@@ -188,10 +258,11 @@ function diffPreview(diff,mask,height,showMask){
   if(!transition||!byteState)return;
   const showMask=$('byteMask').checked;
   putRGBA('diffCanvas',diffPreview(transition.diff,byteState.mask,animation.height,showMask));
-  $('diffLegend').textContent=showMask?'White: changing byte · Black: unchanged byte':'Grayscale: 0 = identical; 255 = maximum RGB channel difference.';
+  $('diffLegend').textContent=showMask?'White: included byte · Black: excluded byte':'Grayscale: 0 = identical; 255 = maximum RGB channel difference.';
  }
  function selectTransition(value){
-  if(!animation)return;
+  if(!animation||loading)return;
+  finishStroke();
   position=Math.max(1,Math.min(animation.frames.length-1,Math.trunc(value)));
   const previous=animation.frames[position-1],current=animation.frames[position];
   transition={...buildDiffMap(previous.rgb,current.rgb,animation.height),rendered:decodeHgrPage(current.hgr,animation.height),previous,current};
@@ -205,11 +276,12 @@ function diffPreview(diff,mask,height,showMask){
  }
  async function loadFile(file){
   if(!file)return;
+  finishStroke();
   const token=++loadToken;loading=true;controls();status('Reading '+file.name+'…');
   try{
    const text=await file.text();if(token!==loadToken)return;
    const next=parseAnimation(JSON.parse(text));
-   animation=next;loading=false;
+   animation=next;manualEdits=new Map();paintMode=0;loading=false;
    for(const id of canvasIds){$(id).width=WIDTH;$(id).height=animation.height;}
    $('frameSlider').max=String(animation.frames.length-1);
    $('fileInfo').textContent=(animation.sourceName||file.name)+' — '+WIDTH+'×'+animation.height+' — '+animation.frames.length+' frames';
@@ -217,21 +289,76 @@ function diffPreview(diff,mask,height,showMask){
    status('Loaded '+animation.frames.length+' frames; '+(animation.frames.length-1)+' transitions.');
   }catch(error){if(token!==loadToken)return;loading=false;status('Unable to load animation: '+error.message,true);controls();}
  }
- function inspect(event){
-  if(!transition||!byteState)return;
-  const r=event.currentTarget.getBoundingClientRect();if(!r.width||!r.height)return;
+ function canvasPoint(event){
+  const r=event.currentTarget.getBoundingClientRect();if(!r.width||!r.height)return null;
   const x=Math.max(0,Math.min(WIDTH-1,Math.floor((event.clientX-r.left)*WIDTH/r.width)));
   const y=Math.max(0,Math.min(animation.height-1,Math.floor((event.clientY-r.top)*animation.height/r.height)));
+  return {x,y};
+ }
+ function inspect(event){
+  if(!transition||!byteState)return;
+  const point=canvasPoint(event);if(!point)return;
+  const {x,y}=point;
   const b=Math.floor(x/7),i=y*BYTES_PER_ROW+b,offset=hgrOffset(y,b);
   const hex=v=>'$'+v.toString(16).toUpperCase().padStart(2,'0');
-  $('inspector').textContent='X '+x+', Y '+y+' · byte '+b+' (offset $'+offset.toString(16).toUpperCase().padStart(4,'0')+') · RGB diff '+transition.diff[y*WIDTH+x]+' · byte max '+transition.byteMax[i]+' · '+hex(transition.previous.hgr[offset])+' → '+hex(transition.current.hgr[offset])+' · '+(byteState.mask[i]?'changing':'unchanged');
+  $('inspector').textContent='X '+x+', Y '+y+' · byte '+b+' (offset $'+offset.toString(16).toUpperCase().padStart(4,'0')+') · RGB diff '+transition.diff[y*WIDTH+x]+' · byte max '+transition.byteMax[i]+' · '+hex(transition.previous.hgr[offset])+' → '+hex(transition.current.hgr[offset])+' · '+(byteState.mask[i]?'included':'excluded')+(currentEdits()?.overrides[i]===1?' · manual include':currentEdits()?.overrides[i]===-1?' · manual exclude':'');
  }
+ function setPaintMode(value){
+  finishStroke();
+  paintMode=paintMode===value?0:value;
+  if(paintMode){$('highlight').checked=true;}
+  renderThreshold();controls();
+ }
+ function paintPoint(event){
+  if(!stroke||event.pointerId!==stroke.pointerId)return;
+  const p=canvasPoint(event);if(!p)return;
+  const next={b:Math.floor(p.x/7),group:Math.floor(p.y/stroke.granularity)};
+  let changed=false;
+  walkRasterCells(stroke.last||next,next,(b,group)=>{
+   if(paintRasterCell(stroke.edits.overrides,animation.height,stroke.granularity,b,group,stroke.value,stroke.undo))changed=true;
+  });
+  stroke.last=next;
+  if(changed)renderThreshold();
+  inspect(event);
+ }
+ function beginStroke(event){
+  if(!animation||loading||!paintMode||stroke||event.button!==0)return;
+  event.preventDefault();
+  stroke={pointerId:event.pointerId,granularity:granularity(),value:paintMode,edits:currentEdits(true),undo:new Map(),last:null};
+  event.currentTarget.setPointerCapture?.(event.pointerId);
+  paintPoint(event);
+ }
+ function finishStroke(event){
+  if(!stroke||(event&&event.pointerId!==stroke.pointerId))return;
+  const active=stroke;stroke=null;
+  if(active.undo.size)active.edits.history.push(active.undo);
+  const canvas=$('hgrCanvas');
+  if(canvas.hasPointerCapture?.(active.pointerId))canvas.releasePointerCapture(active.pointerId);
+  controls();
+ }
+ function undoMaskEdit(){
+  finishStroke();
+  const edits=currentEdits();const undo=edits?.history.pop();if(!undo)return;
+  for(const [i,value] of undo)edits.overrides[i]=value;
+  renderThreshold();
+ }
+ function resetMaskEdits(){
+  finishStroke();manualEdits.delete(position);renderThreshold();
+ }
+ $('includeTool').onclick=()=>setPaintMode(1);$('excludeTool').onclick=()=>setPaintMode(-1);
+ $('undoMaskEdit').onclick=undoMaskEdit;$('resetMaskEdits').onclick=resetMaskEdits;
+ $('verticalGranularity').onchange=()=>{finishStroke();renderThreshold();};
  $('openBtn').onclick=()=>{$('fileInput').value='';$('fileInput').click();};
  $('fileInput').onchange=e=>loadFile(e.target.files[0]);
  $('prevBtn').onclick=()=>selectTransition(position-1);$('nextBtn').onclick=()=>selectTransition(position+1);
  $('frameSlider').oninput=e=>selectTransition(Number(e.target.value));
  $('threshold').oninput=renderThreshold;$('highlight').onchange=renderThreshold;$('byteMask').onchange=renderDiff;
- for(const id of ['hgrCanvas','diffCanvas'])$(id).onpointermove=inspect;
+ $('diffCanvas').onpointermove=inspect;
+ const hgrCanvas=$('hgrCanvas');
+ hgrCanvas.onpointerdown=beginStroke;
+ hgrCanvas.onpointermove=event=>{if(stroke)paintPoint(event);else inspect(event);};
+ hgrCanvas.onpointerup=event=>{paintPoint(event);finishStroke(event);};
+ hgrCanvas.onpointercancel=finishStroke;hgrCanvas.onlostpointercapture=finishStroke;
  document.addEventListener('keydown',e=>{
   if(!animation||loading||e.altKey||e.ctrlKey||e.metaKey||['INPUT','SELECT','TEXTAREA','BUTTON'].includes(e.target?.tagName))return;
   if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();selectTransition(position+(e.key==='ArrowLeft'?-1:1));}
