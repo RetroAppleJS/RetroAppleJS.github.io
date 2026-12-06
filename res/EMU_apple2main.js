@@ -1977,9 +1977,22 @@ async function EMU_audio_try_unlock(forceButtonState)
     {
         return !!(disk2.audio && disk2.audio.state==="running");
     });
-    // Only skip restoration if *every* audio endpoint is really operational.
+    // An AudioContext can be running while the emulator is still muted:
+    // AppleSpeaker.enabled may be false and the sound button may still show
+    // fa-volume-mute. RUN's user-gesture unlock must restore BOTH the audio
+    // contexts and the emulator's audible/unmuted state. In particular, do
+    // not take the cached-unlocked shortcut for an explicit unmute request.
+    var soundButtonMuted=false;
+    if (forceButtonState!==false && typeof oCOM!=="undefined" &&
+        oCOM.POPUP && typeof oCOM.POPUP.get_state==="function")
+        soundButtonMuted=oCOM.POPUP.get_state("mutebutton")==="fa-volume-mute";
+    var mustUnmute=forceButtonState!==false &&
+        (oEMU.component.IO.AppleSpeaker.enabled===false || soundButtonMuted);
+
+    // Skip audio restoration only when contexts AND the requested mute state
+    // are already correct. This keeps repeated clicks idempotent.
     if (_o.EMU_audio.unlocked && speakerReady && disksReady &&
-        !pendingAudioDevice) return true;
+        !pendingAudioDevice && !mustUnmute) return true;
 
     _o.EMU_audio.trying = true;
 
