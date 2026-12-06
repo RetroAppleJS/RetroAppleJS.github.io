@@ -13,7 +13,7 @@
 </head>
 <body>
 <main class="app">
-  <header class="topbar"><h1>HGR Animation Studio</h1><a href="./ConvertHGR.html">ConvertHGR</a><button id="openBtn" type="button">Open Animation JSON…</button><input id="fileInput" type="file" accept=".json,application/json" hidden></header>
+  <header class="topbar"><h1>HGR Animation Studio</h1><a href="./ConvertHGR.html">ConvertHGR</a><button id="openBtn" type="button">Open Animation JSON…</button><button id="saveProject" type="button" disabled>Save Animation JSON…</button><input id="fileInput" type="file" accept=".json,application/json" hidden></header>
   <section class="panel controls" aria-label="Animation controls">
     <div>
       <h2>Frame transition</h2>
@@ -57,7 +57,7 @@
       <div id="inspector" class="inspector">Move over either map to inspect a seven-pixel byte group.</div>
     </section>
   </div>
-  <p class="hint">Transitions compare consecutive selected frames, in the order stored in the JSON file. Manual edits are stored separately per transition for the current session, survive threshold and granularity changes, and take priority over the automatic selection. The first frame is the initial reference; no last-to-first transition or sprite serialization is performed.</p>
+  <p class="hint">Transitions compare consecutive selected frames, in the order stored in the JSON file. Manual edits are stored separately per transition, survive threshold and granularity changes, and take priority over the automatic selection. Save Animation JSON preserves all final change masks, manual edits and project settings. The first frame is the initial reference; no last-to-first transition or sprite serialization is performed.</p>
 </main>
 <script>
 'use strict';
@@ -90,9 +90,12 @@ function parseAnimation(payload){
   if(!f||!Number.isSafeInteger(f.frameNumber)||f.frameNumber<=last)throw new Error('Frame numbers must be positive and strictly increasing (frame '+(i+1)+').');
   last=f.frameNumber;
   if(f.delayMs!==undefined&&f.delayMs!==null&&(!Number.isFinite(f.delayMs)||f.delayMs<0))throw new Error('Invalid frame delay at frame '+f.frameNumber+'.');
-  return {frameNumber:f.frameNumber,delayMs:f.delayMs??null,rgb:checkedBytes(f.rgb,WIDTH*height*3,'Frame '+f.frameNumber+' RGB'),hgr:checkedBytes(f.hgr,PAGE_BYTES,'Frame '+f.frameNumber+' HGR')};
+  return {...f,rgb:checkedBytes(f.rgb,WIDTH*height*3,'Frame '+f.frameNumber+' RGB'),hgr:checkedBytes(f.hgr,PAGE_BYTES,'Frame '+f.frameNumber+' HGR')};
  });
- return {width:WIDTH,height,frames,sourceName:typeof payload.source?.fileName==='string'?payload.source.fileName:''};
+ const {frames:originalFrames,animationStudio,...metadata}=payload;
+ const animation={width:WIDTH,height,frames,metadata,sourceName:typeof payload.source?.fileName==='string'?payload.source.fileName:''};
+ animation.studio=animationStudio===undefined?null:parseStudioProject(animationStudio,animation);
+ return animation;
 }
 function buildDiffMap(previous,current,height){
  const pixels=WIDTH*height;
@@ -155,6 +158,87 @@ function applyManualMask(projected,overrides){
   changed+=mask[i];
  }
  return {mask,changed,unchanged:mask.length-changed,includes,excludes,exceptions};
+}
+// Enriched files keep the original ConvertHGR schema and add a versioned
+// animationStudio section. Masks are one 0/1 value per visible HGR byte,
+// in scanline order, independent of the current vertical granularity.
+const STUDIO_MASK_LAYOUT={order:'row-major',columns:40,valuesPerHgrByte:1,encoding:'binary-array',index:'y*40+byteColumn'};
+function automaticMaskFor(byteMax,height,settings){
+ const candidate=thresholdByteMap(byteMax,settings.threshold);
+ const local=groupLocalMask(candidate.mask,height,settings.verticalGranularity);
+ const projection=projectRasterMask(candidate.mask,height,settings.verticalGranularity);
+ return {candidate,local,projection,automatic:settings.previewXYRaster?projection:local};
+}
+function readStudioSettings(settings,frameCount){
+ if(!settings||typeof settings!=='object')throw new Error('Missing Animation Studio settings.');
+ const {threshold,verticalGranularity,previewXYRaster,brushSize,viewMode,showByteMask,transitionIndex}=settings;
+ if(!Number.isInteger(threshold)||threshold<0||threshold>255||![1,2,4,8].includes(verticalGranularity)||
+    typeof previewXYRaster!=='boolean'||!Number.isInteger(brushSize)||brushSize<1||brushSize>20||
+    !['highlight','segments'].includes(viewMode)||typeof showByteMask!=='boolean'||
+    !Number.isInteger(transitionIndex)||transitionIndex<1||transitionIndex>=frameCount)throw new Error('Invalid Animation Studio settings.');
+ return {threshold,verticalGranularity,previewXYRaster,brushSize,viewMode,showByteMask,transitionIndex};
+}
+function parseStudioProject(studio,animation){
+ if(!studio||studio.schemaVersion!==1)throw new Error('Unsupported Animation Studio project version.');
+ const layout=studio.maskLayout;
+ if(!layout||layout.order!==STUDIO_MASK_LAYOUT.order||layout.columns!==BYTES_PER_ROW||layout.rows!==animation.height||
+    layout.valuesPerHgrByte!==1||layout.encoding!==STUDIO_MASK_LAYOUT.encoding)throw new Error('Unsupported change mask layout.');
+ const settings=readStudioSettings(studio.settings,animation.frames.length);
+ if(!Array.isArray(studio.transitions)||studio.transitions.length!==animation.frames.length-1)throw new Error('Change masks must cover every selected frame transition.');
+ const edits=new Map(),length=BYTES_PER_ROW*animation.height;
+ for(let position=1;position<animation.frames.length;position++){
+  const t=studio.transitions[position-1],prev=animation.frames[position-1],cur=animation.frames[position];
+  if(!t||t.fromFrame!==prev.frameNumber||t.toFrame!==cur.frameNumber)throw new Error('Change mask frame numbers do not match transition '+position+'.');
+  const label='Transition '+prev.frameNumber+' → '+cur.frameNumber;
+  const mask=checkedBytes(t.changeMask,length,label+' change mask');
+  if(mask.some(v=>v>1))throw new Error(label+' change mask must contain only 0 or 1.');
+  const overrides=new Int8Array(length);
+  if(t.manualOverrides!==undefined){
+   if(!Array.isArray(t.manualOverrides)||t.manualOverrides.length!==length)throw new Error(label+' has an invalid manual override array.');
+   for(let i=0;i<length;i++){
+    const value=t.manualOverrides[i];
+    if(value!==-1&&value!==0&&value!==1)throw new Error(label+' has an invalid manual override at index '+i+'.');
+    overrides[i]=value;
+   }
+  }
+  const {byteMax}=buildDiffMap(prev.rgb,cur.rgb,animation.height);
+  const {automatic}=automaticMaskFor(byteMax,animation.height,settings);
+  // Saved masks are authoritative. Reconcile any differences as manual
+  // overrides, including masks produced by an external editing tool.
+  for(let i=0;i<length;i++){
+   const reconstructed=overrides[i]===1?1:overrides[i]===-1?0:automatic.mask[i];
+   if(reconstructed!==mask[i])overrides[i]=mask[i]?1:-1;
+  }
+  if(overrides.some(v=>v!==0))edits.set(position,{overrides,history:[]});
+ }
+ return {settings,edits};
+}
+function buildStudioProject(animation,settings,edits){
+ const snapshot=readStudioSettings(settings,animation.frames.length);
+ const transitions=[];
+ for(let position=1;position<animation.frames.length;position++){
+  const prev=animation.frames[position-1],cur=animation.frames[position];
+  const {byteMax}=buildDiffMap(prev.rgb,cur.rgb,animation.height);
+  const {automatic}=automaticMaskFor(byteMax,animation.height,snapshot);
+  const overrides=edits.get(position)?.overrides;
+  const {mask}=applyManualMask(automatic.mask,overrides);
+  const entry={fromFrame:prev.frameNumber,toFrame:cur.frameNumber,changeMask:Array.from(mask)};
+  if(overrides?.some(v=>v!==0))entry.manualOverrides=Array.from(overrides);
+  transitions.push(entry);
+ }
+ return {schemaVersion:1,maskLayout:{...STUDIO_MASK_LAYOUT,rows:animation.height},settings:snapshot,transitions};
+}
+function projectJSONParts(animation,settings,edits){
+ const studio=buildStudioProject(animation,settings,edits);
+ // Serialize one frame at a time; don't duplicate all RGB/HGR arrays in memory.
+ const parts=[JSON.stringify(animation.metadata).slice(0,-1)+',"frames":['];
+ for(let i=0;i<animation.frames.length;i++){
+  const {rgb,hgr,...metadata}=animation.frames[i];
+  if(i)parts.push(',');
+  parts.push(JSON.stringify({...metadata,rgb:Array.from(rgb),hgr:Array.from(hgr)}));
+ }
+ parts.push('],"animationStudio":'+JSON.stringify(studio)+'}\n');
+ return parts;
 }
 // Paint a line through raster cells, avoiding gaps between pointer events.
 function walkRasterCells(a,b,visit){
@@ -244,7 +328,7 @@ function diffPreview(diff,mask,height,showMask){
 (function(){
  const $=id=>document.getElementById(id);
  let animation=null,position=1,transition=null,byteState=null,loadToken=0,loading=false;
- let manualEdits=new Map(),paintMode=0,stroke=null;
+ let manualEdits=new Map(),paintMode=0,stroke=null,projectFileName='';
  const granularity=()=>Number($('verticalGranularity').value);
  const brushSize=()=>Math.max(1,Math.min(20,Number($('brushSize').value)||1));
  function currentEdits(create=false){
@@ -257,7 +341,7 @@ function diffPreview(diff,mask,height,showMask){
   const ready=!!animation&&!loading;
   $('prevBtn').disabled=!ready||position<=1;
   $('nextBtn').disabled=!ready||position>=animation.frames.length-1;
-  for(const id of ['frameSlider','threshold','byteMask','highlight','segmentsOnly','verticalGranularity','previewXYRaster','includeTool','excludeTool','brushSize'])$(id).disabled=!ready;
+  for(const id of ['frameSlider','threshold','byteMask','highlight','segmentsOnly','verticalGranularity','previewXYRaster','includeTool','excludeTool','brushSize','saveProject'])$(id).disabled=!ready;
   const edits=currentEdits();
   $('undoMaskEdit').disabled=!ready||!edits?.history.length;
   $('resetMaskEdits').disabled=!ready||!edits?.overrides.some(v=>v!==0);
@@ -276,14 +360,25 @@ function diffPreview(diff,mask,height,showMask){
   for(let p=0,s=0;p<rgba.length;p+=4,s+=3){rgba[p]=rgb[s];rgba[p+1]=rgb[s+1];rgba[p+2]=rgb[s+2];rgba[p+3]=255;}
   putRGBA(id,rgba);
  }
+ function studioSettings(){
+  return {threshold:Number($('threshold').value),verticalGranularity:granularity(),previewXYRaster:$('previewXYRaster').checked,
+   brushSize:brushSize(),viewMode:$('segmentsOnly').checked?'segments':'highlight',showByteMask:$('byteMask').checked,transitionIndex:position};
+ }
+ function restoreStudioSettings(settings){
+  $('threshold').value=String(settings.threshold);
+  $('verticalGranularity').value=String(settings.verticalGranularity);
+  $('previewXYRaster').checked=settings.previewXYRaster;
+  $('brushSize').value=String(settings.brushSize);
+  $('segmentsOnly').checked=settings.viewMode==='segments';
+  $('highlight').checked=settings.viewMode==='highlight';
+  $('byteMask').checked=settings.showByteMask;
+ }
  function renderThreshold(){
   $('thresholdValue').textContent=$('threshold').value;
   if(!transition)return;
-  const candidate=thresholdByteMap(transition.byteMax,Number($('threshold').value));
-  const local=groupLocalMask(candidate.mask,animation.height,granularity());
-  const projection=projectRasterMask(candidate.mask,animation.height,granularity());
-  const previewXY=$('previewXYRaster').checked;
-  const automatic=previewXY?projection:local;
+  const settings=studioSettings();
+  const {candidate,local,projection,automatic}=automaticMaskFor(transition.byteMax,animation.height,settings);
+  const previewXY=settings.previewXYRaster;
   byteState={...applyManualMask(automatic.mask,currentEdits()?.overrides),projection};
   $('rasterInfo').textContent=(previewXY?'X/Y preview: ':'Local mask: ')+automatic.changed.toLocaleString('en-US')+' automatic bytes ('+candidate.changed.toLocaleString('en-US')+' threshold candidates). X/Y estimate: '+projection.headerBytes+' B header + '+projection.changed.toLocaleString('en-US')+' data bytes, '+(projection.changed-local.changed).toLocaleString('en-US')+' extra bytes versus local mask.';
 
@@ -335,13 +430,27 @@ function diffPreview(diff,mask,height,showMask){
   try{
    const text=await file.text();if(token!==loadToken)return;
    const next=parseAnimation(JSON.parse(text));
-   animation=next;manualEdits=new Map();paintMode=0;loading=false;
+   animation=next;manualEdits=next.studio?.edits??new Map();paintMode=0;loading=false;projectFileName=file.name;
+   if(next.studio)restoreStudioSettings(next.studio.settings);
    for(const id of canvasIds){$(id).width=WIDTH;$(id).height=animation.height;}
    $('frameSlider').max=String(animation.frames.length-1);
    $('fileInfo').textContent=(animation.sourceName||file.name)+' — '+WIDTH+'×'+animation.height+' — '+animation.frames.length+' frames';
-   selectTransition(1);
-   status('Loaded '+animation.frames.length+' frames; '+(animation.frames.length-1)+' transitions.');
+   selectTransition(next.studio?.settings.transitionIndex??1);
+   status('Loaded '+animation.frames.length+' frames; '+(animation.frames.length-1)+' transitions.'+(next.studio?' Saved masks and project settings restored.':''));
   }catch(error){if(token!==loadToken)return;loading=false;status('Unable to load animation: '+error.message,true);controls();}
+ }
+ function saveProject(){
+  if(!animation||loading)return;
+  finishStroke();
+  try{
+   const parts=projectJSONParts(animation,studioSettings(),manualEdits);
+   const name=projectFileName.replace(/\.json$/i,'').replace(/-studio$/i,'')+'-studio.json';
+   const url=URL.createObjectURL(new Blob(parts,{type:'application/json'}));
+   const a=document.createElement('a');a.href=url;a.download=name;
+   document.body.appendChild(a);a.click();a.remove();
+   setTimeout(()=>URL.revokeObjectURL(url),1000);
+   status('Saved '+name+' with '+(animation.frames.length-1)+' change masks.');
+  }catch(error){status('Unable to save animation: '+error.message,true);}
  }
  function canvasPoint(event){
   const r=event.currentTarget.getBoundingClientRect();if(!r.width||!r.height)return null;
@@ -420,6 +529,7 @@ function diffPreview(diff,mask,height,showMask){
  $('verticalGranularity').onchange=()=>{finishStroke();hideBrushOutline();renderThreshold();};
  $('brushSize').oninput=()=>{finishStroke();hideBrushOutline();$('brushSizeValue').textContent=String(brushSize());};
  $('previewXYRaster').onchange=()=>{finishStroke();renderThreshold();};
+ $('saveProject').onclick=saveProject;
  $('openBtn').onclick=()=>{$('fileInput').value='';$('fileInput').click();};
  $('fileInput').onchange=e=>loadFile(e.target.files[0]);
  $('prevBtn').onclick=()=>selectTransition(position-1);$('nextBtn').onclick=()=>selectTransition(position+1);
