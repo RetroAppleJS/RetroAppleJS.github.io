@@ -13833,6 +13833,19 @@ else if(g.addEventListener)g.addEventListener('load',init);
         log("▶ State machine started: " + state.stateName + " (frame-driven)", "command");
         return true;
     }
+    // Unlock the Apple speaker, disk sounds and attached audio devices from
+    // the actual user gesture. The browser may reject AudioContext.resume()
+    // if this is deferred to the first asynchronous state-machine frame.
+    // Keep run() itself gesture-neutral for programmatic/integration callers.
+    function runFromUserGesture()
+    {
+        if (currentRun || !el("EMU_pasteboardScriptEditor") ||
+            el("EMU_pasteboardScriptCatalog")?.hidden === false)
+            return false;
+        if (typeof g.EMU_audio_event_unlock === "function")
+            g.EMU_audio_event_unlock();
+        return run();
+    }
     function clearConsole()
     {
         if (terminal && typeof terminal.clear === "function") terminal.clear();
@@ -13917,11 +13930,11 @@ else if(g.addEventListener)g.addEventListener('load',init);
             if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter")
             {
                 ev.preventDefault();
-                run();
+                runFromUserGesture();
             }
         });
         el("EMU_pasteboardScriptClose").onclick = close;
-        el("EMU_pasteboardScriptRun").onclick = run;
+        el("EMU_pasteboardScriptRun").onclick = runFromUserGesture;
         el("EMU_pasteboardScriptStop").onclick = stop;
         el("EMU_pasteboardScriptPause").onclick = pauseOrResume;
         el("EMU_pasteboardScriptClear").onclick = clearConsole;
