@@ -671,11 +671,24 @@ const FIXTURES=[
   {id:'Q06_LUMA_GRADIENT',group:'quantizer',kind:'procedural',generator:'horizontalGradient',args:{},seed:0x12345678},
   {id:'Q08_RANDOM_RGB',group:'quantizer',kind:'procedural',generator:'randomRGB',args:{seed:0x31415926},seed:0x12345678},
   {id:'H01_INTERLEAVE',group:'core',kind:'structural'},
+  {id:'H02_MIXED_TARGET',group:'core',kind:'mixed-target'},
   {id:'DET_REPEAT',group:'core',kind:'determinism'}
 ];
 
 function runFixture(f){
   const t0=nowMs();
+  if(f.kind==='mixed-target'){
+    const settings=defaultSettings();settings.scaling.targetHeight=160;
+    settings.image.gamma=1;settings.image.maxColorShift=0;settings.image.stretchHistogram=true;
+    const rgb=new Uint8Array(256*160*3).fill(255);
+    const out=convertHgrCore({sourceRGB:rgb,sourceWidth:256,sourceHeight:160,settings,randomSeed:0x12345678});
+    const visible=out.processedRGB.subarray(0,280*160*3).every(v=>v===255);
+    const padding=out.processedRGB.subarray(280*160*3).every(v=>v===0)&&out.paletteImage.subarray(280*160).every(v=>v===0)&&out.linearHgr.subarray(40*160).every(v=>v===0);
+    let page=out.hgrPage.length===8192;
+    for(let y=160;y<HEIGHT;y++)for(let b=0;b<BYTES_PER_ROW;b++)if(out.hgrPage[hgrOffset(y,b)]!==0)page=false;
+    const ok=visible&&padding&&page;
+    return {fixtureId:f.id,status:ok?'pass':'fail',durationMs:nowMs()-t0,stages:{visible:visible?'pass':'fail',padding:padding?'pass':'fail',hgrPage:page?'pass':'fail'},hashes:{hgrPage:sha256Bytes(out.hgrPage)}};
+  }
   if(f.kind==='structural'){
     const linear=new Uint8Array(7680);for(let y=0;y<192;y++)for(let b=0;b<40;b++)linear[y*40+b]=(y+b)&255;
     const page=interleaveHgrPage(linear);let ok=true;
@@ -693,19 +706,22 @@ function runFixture(f){
   return {fixtureId:f.id,status:legal?'reference-pending':'fail',durationMs:nowMs()-t0,stages:{paletteImage:legal?'structural-pass':'fail',linearHgr:legal?'structural-pass':'fail',hgrPage:legal?'structural-pass':'fail'},hashes:{paletteImage:sha256Bytes(one.paletteImage),linearHgr:sha256Bytes(one.linearHgr),hgrPage:sha256Bytes(one.hgrPage)},note:'Desktop ConvertHGR golden hash not embedded yet.'};
 }
 
-async function runWasmParityFixture(){
-  const t0=nowMs(),settings=defaultSettings(),rgb=makeFixtureRGB('randomRGB',{seed:0x91e10da5}),seed=0x2468ace0;
+async function runWasmParityFixture(targetHeight=192){
+  const t0=nowMs(),settings=defaultSettings(),fixtureId=targetHeight===160?'WASM_JS_PARITY_MIXED':'WASM_JS_PARITY',seed=0x2468ace0;
+  settings.scaling.targetHeight=targetHeight;
+  const source=makeFixtureRGB('randomRGB',{seed:0x91e10da5});
+  const rgb=targetHeight===160?prepareSourceRGB(source,WIDTH,HEIGHT,settings):source;
   try{
-    const js=quantize280(rgb,settings,seed);
+    const js=clearUnusedHgrRows(quantize280(rgb,settings,seed),settings);
     await ensureWasmBackend();
-    const wa=quantize280Wasm(rgb,settings,seed);
+    const wa=clearUnusedHgrRows(quantize280Wasm(rgb,settings,seed),settings);
     let first=-1,count=0;
     const pairs=[[js.paletteImage,wa.paletteImage],[js.linearHgr,wa.linearHgr],[js.hgrPage,wa.hgrPage]];
     for(const [a,b] of pairs)for(let i=0;i<a.length;i++)if(a[i]!==b[i]){count++;if(first<0)first=i;}
     const ok=count===0;
-    return {fixtureId:'WASM_JS_PARITY',status:ok?'pass':'fail',durationMs:nowMs()-t0,stages:{wasm:ok?'pass':'fail'},hashes:{hgrPage:sha256Bytes(wa.hgrPage)},note:ok?'WASM quantizer matches JavaScript byte-for-byte.':`WASM differs from JavaScript (${count} byte mismatches; first index ${first}).`};
+    return {fixtureId,status:ok?'pass':'fail',durationMs:nowMs()-t0,stages:{wasm:ok?'pass':'fail'},hashes:{hgrPage:sha256Bytes(wa.hgrPage)},note:ok?'WASM quantizer matches JavaScript byte-for-byte.':`WASM differs from JavaScript (${count} byte mismatches; first index ${first}).`};
   }catch(error){
-    return {fixtureId:'WASM_JS_PARITY',status:'reference-pending',durationMs:nowMs()-t0,stages:{wasm:'unavailable'},hashes:{},note:`WASM unavailable; JavaScript fallback remains active: ${String(error&&error.message||error)}`};
+    return {fixtureId,status:'reference-pending',durationMs:nowMs()-t0,stages:{wasm:'unavailable'},hashes:{},note:`WASM unavailable; JavaScript fallback remains active: ${String(error&&error.message||error)}`};
   }
 }
 
@@ -731,7 +747,7 @@ self.onmessage=async function(event){
     } else if(msg.type==='runTests'){
       const wanted=new Set(msg.groups||['core','quantizer']);let pass=0,fail=0,pending=0;
       for(const f of FIXTURES){if(!wanted.has(f.group))continue;const r=runFixture(f);if(r.status==='pass')pass++;else if(r.status==='reference-pending')pending++;else fail++;self.postMessage({type:'testResult',requestId:msg.requestId,...r});}
-      if(wanted.has('core')){const r=await runWasmParityFixture();if(r.status==='pass')pass++;else if(r.status==='reference-pending')pending++;else fail++;self.postMessage({type:'testResult',requestId:msg.requestId,...r});}
+      if(wanted.has('core'))for(const height of [192,160]){const r=await runWasmParityFixture(height);if(r.status==='pass')pass++;else if(r.status==='reference-pending')pending++;else fail++;self.postMessage({type:'testResult',requestId:msg.requestId,...r});}
       self.postMessage({type:'testSuiteComplete',requestId:msg.requestId,passed:pass,failed:fail,referencePending:pending});
     } else if(msg.type==='traceByte'){
       const rgb=new Uint8Array(msg.rgbBuffer);const result=traceByte(rgb,msg.settings,msg.randomSeed>>>0,msg.row|0,msg.byteColumn|0);
