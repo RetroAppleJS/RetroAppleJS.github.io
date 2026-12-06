@@ -326,6 +326,41 @@ test("Dynamically attached SID auto-enables after Pasteboard RUN unmuted earlier
     assert.match(ioSource,/EMU_audio_onDeviceAttached\(device\)/);
 });
 
+test("Real SIDAudio becomes audible after a late PR#4 attachment", async()=>{
+    // Use the real SID synth, not a fake playbackEnabled property.
+    const sidSource=fs.readFileSync(path.join(ROOT,"res/EMU_DEVICE_SID_audio.js"),"utf8");
+    class AudioContext {
+        constructor(){
+            this.state="running";
+            this.currentTime=1;
+            this.sampleRate=48000;
+            this.destination={};
+        }
+        createGain(){return {gain:{value:0},connect(){}};}
+        async resume(){this.state="running";}
+    }
+    const sidGlobal={AudioContext};
+    vm.runInNewContext(sidSource+"\nthis.SIDAudio=SIDAudio;",sidGlobal);
+    const sid=new sidGlobal.SIDAudio();
+    sid.bindHost({id:{PCODE:"SID"}});
+    sid.bindIO({refreshDeviceHooks(){}});
+    assert.equal(sid.getAudioStats().playbackEnabled,false);
+
+    const f=liveAudioFixture({muted:false,enabled:true});
+    const start=mainSource.indexOf("function EMU_audio_deviceNeedsOn");
+    const end=mainSource.indexOf("function EMU_smartportDevice",start);
+    vm.runInNewContext(mainSource.slice(start,end)+
+        "\nthis.onAudioAttach=EMU_audio_onDeviceAttached;",f.host);
+
+    assert.equal(f.host.onAudioAttach(sid),true);
+    await new Promise(resolve=>setTimeout(resolve,10));
+    assert.equal(sid.getAudioStats().contextState,"running");
+    assert.equal(sid.getAudioStats().playbackEnabled,true);
+    assert.equal(sid.isCycleActive(),true);
+    assert.equal(f.host.onAudioAttach(sid),false,
+        "An already-running SID must retain its playback state");
+});
+
 test("Late SID attach obeys mute/pause guards but handles in-progress RUN", async()=>{
     const f=liveAudioFixture({muted:true,enabled:false});
     const mainStart=mainSource.indexOf("function EMU_audio_deviceNeedsOn");
