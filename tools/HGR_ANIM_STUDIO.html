@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HGR Animation Studio</title>
+<style>
+:root{color-scheme:dark;--bg:#111418;--panel:#1a1f25;--border:#39424e;--text:#e7edf4;--muted:#aeb8c5;--accent:#79d2ff;--bad:#ff8080}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button,input,select{font:inherit;color:inherit;background:#171c22;border:1px solid var(--border);border-radius:6px;padding:7px 10px}button{cursor:pointer}button:disabled,input:disabled,select:disabled{opacity:.45;cursor:not-allowed}button:hover:not(:disabled){border-color:var(--accent)}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}input[type=range]{padding:0;accent-color:var(--accent);width:100%;min-width:100px}a{color:var(--accent)}[hidden]{display:none!important}.app{max-width:1380px;margin:auto;padding:16px}.topbar,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.topbar{margin-bottom:14px}.topbar h1{font-size:23px;margin:0 auto 0 0}.panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;min-width:0}.panel h2{font-size:16px;margin:0 0 8px}.panel p{margin:7px 0}.small{font-size:12px;color:var(--muted)}.status{margin:10px 0 0;overflow-wrap:anywhere}.error{color:var(--bad)}.controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin-bottom:12px}.slider{display:grid;grid-template-columns:auto minmax(100px,1fr) 42px;align-items:center;gap:10px;margin:8px 0}output,.number{font-variant-numeric:tabular-nums}.slider output{color:var(--accent);font-weight:600;text-align:right}.slider label{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}.canvasWrap{background:#000;border:1px solid var(--border);border-radius:6px;overflow:hidden}.canvasWrap canvas{display:block;width:100%;height:auto;image-rendering:pixelated}.legend{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;color:var(--muted);font-size:12px}.swatch{display:inline-block;width:11px;height:11px;border:1px solid #b2b9c3;margin-right:4px;vertical-align:-1px}.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}.stat{padding:9px;border:1px solid var(--border);border-radius:6px}.stat strong{font-size:19px;font-variant-numeric:tabular-nums;display:block}.stat span{font-size:12px;color:var(--muted)}.inspector{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;min-height:36px;color:var(--muted)}.fileInfo{overflow-wrap:anywhere}.transitionLabel{font-weight:600;color:var(--accent)}.bar{height:5px;border-radius:4px;background:#303842;overflow:hidden}.bar>div{height:100%;background:var(--accent);width:0}.hint{margin:10px 0;color:var(--muted);font-size:12px}@media(max-width:780px){.controls,.grid{grid-template-columns:1fr}.topbar h1{width:100%}}
+</style>
+</head>
+<body>
+<main class="app">
+  <header class="topbar"><h1>HGR Animation Studio</h1><a href="./ConvertHGR.html">ConvertHGR</a><button id="openBtn" type="button">Open Animation JSON…</button><input id="fileInput" type="file" accept=".json,application/json" hidden></header>
+  <section class="panel controls" aria-label="Animation controls">
+    <div>
+      <h2>Frame transition</h2>
+      <div id="fileInfo" class="small fileInfo">Load the RGB Animation JSON exported by ConvertHGR.</div>
+      <div class="row"><button id="prevBtn" type="button" aria-label="Previous transition" disabled>←</button><button id="nextBtn" type="button" aria-label="Next transition" disabled>→</button><span id="transitionLabel" class="transitionLabel">—</span></div>
+      <div class="slider"><label for="frameSlider">Transition</label><input id="frameSlider" type="range" min="1" max="1" value="1" step="1" disabled><output id="framePosition" for="frameSlider">—</output></div>
+      <div id="status" role="status" aria-live="polite" class="status small">Open a file to begin. All processing is local.</div>
+    </div>
+    <div>
+      <h2>RGB difference threshold</h2>
+      <div class="slider"><label for="threshold">Threshold</label><input id="threshold" type="range" min="0" max="255" value="16" step="1" disabled><output id="thresholdValue" for="threshold">16</output></div>
+      <div class="small">A byte is changing when any of its seven pixels has an RGB channel difference greater than the threshold. Unchanged bytes are rendered at 50% brightness.</div>
+      <div class="stats">
+        <div class="stat"><strong id="changedCount">—</strong><span>Changing bytes</span></div>
+        <div class="stat"><strong id="unchangedCount">—</strong><span>Unchanged bytes</span></div>
+        <div class="stat"><strong id="changedPercent">—</strong><span>Changing area</span></div>
+      </div>
+      <div class="bar" aria-hidden="true"><div id="changeBar"></div></div>
+    </div>
+  </section>
+  <div class="grid">
+    <section class="panel"><h2 id="previousHeading">Previous processed RGB frame</h2><div class="canvasWrap"><canvas id="previousCanvas" width="280" height="192" aria-label="Previous processed RGB image"></canvas></div></section>
+    <section class="panel"><h2 id="currentHeading">Current processed RGB frame</h2><div class="canvasWrap"><canvas id="currentCanvas" width="280" height="192" aria-label="Current processed RGB image"></canvas></div></section>
+    <section class="panel">
+      <div class="row"><h2 style="margin-right:auto">RGB difference map</h2><label class="small"><input id="byteMask" type="checkbox" disabled> Show byte mask</label></div>
+      <div class="canvasWrap"><canvas id="diffCanvas" width="280" height="192" aria-label="RGB difference map or thresholded byte mask"></canvas></div>
+      <div id="diffLegend" class="legend"><span><span class="swatch" style="background:#000"></span>0 — identical</span><span><span class="swatch" style="background:#fff"></span>255 — maximum difference</span></div>
+    </section>
+    <section class="panel">
+      <div class="row"><h2 style="margin-right:auto">Rendered HGR — changing bytes</h2><label class="small"><input id="highlight" type="checkbox" checked disabled> Highlight changes</label></div>
+      <div class="canvasWrap"><canvas id="hgrCanvas" width="280" height="192" aria-label="Current HGR image with unchanged byte groups dimmed"></canvas></div>
+      <div class="legend"><span><span class="swatch" style="background:#808080"></span>Unchanged: 50%</span><span><span class="swatch" style="background:#fff"></span>Changing: 100%</span></div>
+      <div id="inspector" class="inspector">Move over either map to inspect a seven-pixel byte group.</div>
+    </section>
+  </div>
+  <p class="hint">Transitions compare consecutive selected frames, in the order stored in the JSON file. The first frame is the initial reference; no last-to-first transition or sprite serialization is performed.</p>
+</main>
+<script>
+'use strict';
+/* HGR_ANIMATION_CORE_BEGIN */
+const WIDTH=280, BYTES_PER_ROW=40, PAGE_BYTES=8192;
+const FORMAT='RetroAppleJS.ConvertHGR.rgbAnimation';
+function hgrOffset(y,byteColumn){
+ return ((y&7)<<10)+(((y>>3)&7)<<7)+Math.floor(y/64)*40+byteColumn;
+}
+function checkedBytes(values,length,label){
+ if(!Array.isArray(values)||values.length!==length)throw new Error(label+' must contain exactly '+length+' bytes.');
+ const bytes=new Uint8Array(length);
+ for(let i=0;i<length;i++){
+  const v=values[i];
+  if(!Number.isInteger(v)||v<0||v>255)throw new Error(label+' contains an invalid byte at index '+i+'.');
+  bytes[i]=v;
+ }
+ return bytes;
+}
+function parseAnimation(payload){
+ if(!payload||payload.type!==FORMAT||payload.schemaVersion!==1)throw new Error('Unsupported file format. Use Save RGB Animation JSON in ConvertHGR.');
+ const target=payload.target;
+ if(!target||target.width!==WIDTH||![160,192].includes(target.height))throw new Error('Target must be 280×160 or 280×192.');
+ const height=target.height;
+ if(!Array.isArray(payload.frames)||payload.frames.length<2)throw new Error('At least two selected frames are required.');
+ if(payload.selectedFrameCount!==undefined&&payload.selectedFrameCount!==payload.frames.length)throw new Error('Selected frame count does not match the frame array.');
+ if(payload.hgrLayout&&(payload.hgrLayout.order!=='apple-ii-hgr-memory-page'||payload.hgrLayout.pageBytes!==PAGE_BYTES))throw new Error('Unsupported HGR memory layout.');
+ let last=0;
+ const frames=payload.frames.map((f,i)=>{
+  if(!f||!Number.isSafeInteger(f.frameNumber)||f.frameNumber<=last)throw new Error('Frame numbers must be positive and strictly increasing (frame '+(i+1)+').');
+  last=f.frameNumber;
+  if(f.delayMs!==undefined&&f.delayMs!==null&&(!Number.isFinite(f.delayMs)||f.delayMs<0))throw new Error('Invalid frame delay at frame '+f.frameNumber+'.');
+  return {frameNumber:f.frameNumber,delayMs:f.delayMs??null,rgb:checkedBytes(f.rgb,WIDTH*height*3,'Frame '+f.frameNumber+' RGB'),hgr:checkedBytes(f.hgr,PAGE_BYTES,'Frame '+f.frameNumber+' HGR')};
+ });
+ return {width:WIDTH,height,frames,sourceName:typeof payload.source?.fileName==='string'?payload.source.fileName:''};
+}
+function buildDiffMap(previous,current,height){
+ const pixels=WIDTH*height;
+ if(previous.length!==pixels*3||current.length!==pixels*3)throw new Error('RGB frame dimensions do not match.');
+ const diff=new Uint8Array(pixels),byteMax=new Uint8Array(BYTES_PER_ROW*height);
+ for(let y=0;y<height;y++)for(let b=0;b<BYTES_PER_ROW;b++){
+  const index=y*BYTES_PER_ROW+b,base=y*WIDTH+b*7;
+  let max=0;
+  for(let j=0;j<7;j++){
+   const p=base+j,o=p*3;
+   const d=Math.max(Math.abs(current[o]-previous[o]),Math.abs(current[o+1]-previous[o+1]),Math.abs(current[o+2]-previous[o+2]));
+   diff[p]=d;if(d>max)max=d;
+  }
+  byteMax[index]=max;
+ }
+ return {diff,byteMax};
+}
+function thresholdByteMap(byteMax,threshold){
+ const mask=new Uint8Array(byteMax.length);let changed=0;
+ for(let i=0;i<byteMax.length;i++)if(byteMax[i]>threshold){mask[i]=1;changed++;}
+ return {mask,changed,unchanged:mask.length-changed};
+}
+// Same artifact-colour lookup as res/EMU_DEVICE_video_canvas.js hgr_PixelColor,
+// sampled at each pixel with the phase bit of its own native HGR byte.
+const HGR_PALETTE=[
+ [0,0,0],[0xd0,0x43,0xe5],[0x2f,0x95,0xe5],
+ [0xd0,0x6a,0x1a],[0x2f,0xbc,0x1a],[255,255,255]
+];
+function hgrColorIndex(x,l,m,r,phase){
+ const b=((x&1)<<4)|(l<<3)|(m<<2)|(r<<1)|phase;
+ return ((0xF4E0F8D0>>>b)&1)|((0x08200820>>>(b-1))&2)|((0xF0D0F4C0>>>(b-2))&4);
+}
+function decodeHgrPage(page,height){
+ if(page.length!==PAGE_BYTES)throw new Error('HGR page must be 8192 bytes.');
+ const rgb=new Uint8Array(WIDTH*height*3),bits=new Uint8Array(WIDTH+2),phases=new Uint8Array(BYTES_PER_ROW);
+ for(let y=0;y<height;y++){
+  for(let b=0;b<BYTES_PER_ROW;b++){
+   const value=page[hgrOffset(y,b)];phases[b]=value>>>7;
+   for(let j=0;j<7;j++)bits[b*7+j+1]=(value>>>j)&1;
+  }
+  for(let x=0;x<WIDTH;x++){
+   const c=HGR_PALETTE[hgrColorIndex(x,bits[x],bits[x+1],bits[x+2],phases[Math.floor(x/7)])];
+   rgb.set(c,(y*WIDTH+x)*3);
+  }
+ }
+ return rgb;
+}
+function shadeHgrRGB(rgb,mask,height,enabled=true){
+ if(rgb.length!==WIDTH*height*3||mask.length!==BYTES_PER_ROW*height)throw new Error('HGR preview dimensions do not match.');
+ const rgba=new Uint8ClampedArray(WIDTH*height*4);
+ for(let y=0;y<height;y++)for(let b=0;b<BYTES_PER_ROW;b++){
+  const brightness=!enabled||mask[y*BYTES_PER_ROW+b]?1:0.5;
+  for(let j=0;j<7;j++){
+   const p=y*WIDTH+b*7+j,s=p*3,d=p*4;
+   rgba[d]=Math.round(rgb[s]*brightness);rgba[d+1]=Math.round(rgb[s+1]*brightness);rgba[d+2]=Math.round(rgb[s+2]*brightness);rgba[d+3]=255;
+  }
+ }
+ return rgba;
+}
+function diffPreview(diff,mask,height,showMask){
+ const rgba=new Uint8ClampedArray(WIDTH*height*4);
+ for(let y=0;y<height;y++)for(let x=0;x<WIDTH;x++){
+  const p=y*WIDTH+x,d=p*4,v=showMask?(mask[y*BYTES_PER_ROW+Math.floor(x/7)]?255:0):diff[p];
+  rgba[d]=rgba[d+1]=rgba[d+2]=v;rgba[d+3]=255;
+ }
+ return rgba;
+}
+/* HGR_ANIMATION_CORE_END */
+(function(){
+ const $=id=>document.getElementById(id);
+ let animation=null,position=1,transition=null,byteState=null,loadToken=0,loading=false;
+ const canvasIds=['previousCanvas','currentCanvas','diffCanvas','hgrCanvas'];
+ function status(text,error=false){$('status').textContent=text;$('status').classList.toggle('error',error);}
+ function controls(){
+  const ready=!!animation&&!loading;
+  $('prevBtn').disabled=!ready||position<=1;
+  $('nextBtn').disabled=!ready||position>=animation.frames.length-1;
+  for(const id of ['frameSlider','threshold','byteMask','highlight'])$(id).disabled=!ready;
+ }
+ function putRGBA(id,rgba){
+  const canvas=$(id),ctx=canvas.getContext('2d'),im=ctx.createImageData(WIDTH,animation.height);
+  im.data.set(rgba);ctx.putImageData(im,0,0);
+ }
+ function putRGB(id,rgb){
+  const rgba=new Uint8ClampedArray(WIDTH*animation.height*4);
+  for(let p=0,s=0;p<rgba.length;p+=4,s+=3){rgba[p]=rgb[s];rgba[p+1]=rgb[s+1];rgba[p+2]=rgb[s+2];rgba[p+3]=255;}
+  putRGBA(id,rgba);
+ }
+ function renderThreshold(){
+  $('thresholdValue').textContent=$('threshold').value;
+  if(!transition)return;
+  byteState=thresholdByteMap(transition.byteMax,Number($('threshold').value));
+  const {mask,changed,unchanged}=byteState,percent=100*changed/mask.length;
+  $('changedCount').textContent=changed.toLocaleString('en-US');
+  $('unchangedCount').textContent=unchanged.toLocaleString('en-US');
+  $('changedPercent').textContent=percent.toFixed(1)+'%';
+  $('changeBar').style.width=percent+'%';
+  putRGBA('hgrCanvas',shadeHgrRGB(transition.rendered,mask,animation.height,$('highlight').checked));
+  renderDiff();
+  $('inspector').textContent='Move over either map to inspect a seven-pixel byte group.';
+ }
+ function renderDiff(){
+  if(!transition||!byteState)return;
+  const showMask=$('byteMask').checked;
+  putRGBA('diffCanvas',diffPreview(transition.diff,byteState.mask,animation.height,showMask));
+  $('diffLegend').textContent=showMask?'White: changing byte · Black: unchanged byte':'Grayscale: 0 = identical; 255 = maximum RGB channel difference.';
+ }
+ function selectTransition(value){
+  if(!animation)return;
+  position=Math.max(1,Math.min(animation.frames.length-1,Math.trunc(value)));
+  const previous=animation.frames[position-1],current=animation.frames[position];
+  transition={...buildDiffMap(previous.rgb,current.rgb,animation.height),rendered:decodeHgrPage(current.hgr,animation.height),previous,current};
+  $('frameSlider').value=String(position);
+  $('framePosition').textContent=position+'/'+(animation.frames.length-1);
+  $('transitionLabel').textContent='Frame '+previous.frameNumber+' → '+current.frameNumber;
+  $('previousHeading').textContent='Previous RGB — frame '+previous.frameNumber;
+  $('currentHeading').textContent='Current RGB — frame '+current.frameNumber;
+  putRGB('previousCanvas',previous.rgb);putRGB('currentCanvas',current.rgb);
+  renderThreshold();controls();
+ }
+ async function loadFile(file){
+  if(!file)return;
+  const token=++loadToken;loading=true;controls();status('Reading '+file.name+'…');
+  try{
+   const text=await file.text();if(token!==loadToken)return;
+   const next=parseAnimation(JSON.parse(text));
+   animation=next;loading=false;
+   for(const id of canvasIds){$(id).width=WIDTH;$(id).height=animation.height;}
+   $('frameSlider').max=String(animation.frames.length-1);
+   $('fileInfo').textContent=(animation.sourceName||file.name)+' — '+WIDTH+'×'+animation.height+' — '+animation.frames.length+' frames';
+   selectTransition(1);
+   status('Loaded '+animation.frames.length+' frames; '+(animation.frames.length-1)+' transitions.');
+  }catch(error){if(token!==loadToken)return;loading=false;status('Unable to load animation: '+error.message,true);controls();}
+ }
+ function inspect(event){
+  if(!transition||!byteState)return;
+  const r=event.currentTarget.getBoundingClientRect();if(!r.width||!r.height)return;
+  const x=Math.max(0,Math.min(WIDTH-1,Math.floor((event.clientX-r.left)*WIDTH/r.width)));
+  const y=Math.max(0,Math.min(animation.height-1,Math.floor((event.clientY-r.top)*animation.height/r.height)));
+  const b=Math.floor(x/7),i=y*BYTES_PER_ROW+b,offset=hgrOffset(y,b);
+  const hex=v=>'$'+v.toString(16).toUpperCase().padStart(2,'0');
+  $('inspector').textContent='X '+x+', Y '+y+' · byte '+b+' (offset $'+offset.toString(16).toUpperCase().padStart(4,'0')+') · RGB diff '+transition.diff[y*WIDTH+x]+' · byte max '+transition.byteMax[i]+' · '+hex(transition.previous.hgr[offset])+' → '+hex(transition.current.hgr[offset])+' · '+(byteState.mask[i]?'changing':'unchanged');
+ }
+ $('openBtn').onclick=()=>{$('fileInput').value='';$('fileInput').click();};
+ $('fileInput').onchange=e=>loadFile(e.target.files[0]);
+ $('prevBtn').onclick=()=>selectTransition(position-1);$('nextBtn').onclick=()=>selectTransition(position+1);
+ $('frameSlider').oninput=e=>selectTransition(Number(e.target.value));
+ $('threshold').oninput=renderThreshold;$('highlight').onchange=renderThreshold;$('byteMask').onchange=renderDiff;
+ for(const id of ['hgrCanvas','diffCanvas'])$(id).onpointermove=inspect;
+ document.addEventListener('keydown',e=>{
+  if(!animation||loading||e.altKey||e.ctrlKey||e.metaKey||['INPUT','SELECT','TEXTAREA','BUTTON'].includes(e.target?.tagName))return;
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();selectTransition(position+(e.key==='ArrowLeft'?-1:1));}
+ });
+ controls();
+})();
+</script>
+</body>
+</html>
