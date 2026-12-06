@@ -1,7 +1,7 @@
 /*
  * ProntoDOS SID + HGRA demo — Pasteboard State Machine.
  *
- * Source disk: disks/Audio/SID.dsk (DOS 3.3, drive 1, physical PR#6).
+ * Source disk: embedded disks/Audio/SID.dsk (DOS 3.3, PR#6, D1).
  * SID: PR#4, CPU: 400% through boot/loading, 100% for music/animation.
  * Display: threejs. Launch order mirrors the requested DOS commands.
  *
@@ -100,22 +100,19 @@ function ensureDiskII() {
 async function mountDisk(apple) {
     ensureDiskII();
 
-    // The built-in API handles only embedded offline images. SID.dsk is
-    // normally a repository file; fetch it and use the standard loader.
+    // SID.dsk is now a zlib-compressed embedded Disk II asset in
+    // EMU_CARD_appledisk2.js. Avoid fetch(): it fails for file:// pages
+    // and in other environments where the repo path isn't served.
     const offline = await apple.disk.listOffline(6);
-    if (offline.some(d => d.path === DISK_PATH)) {
-        await apple.disk.loadOffline({slot:6, drive:1, path:DISK_PATH});
-        return;
-    }
-    const response = await fetch(DISK_PATH, {cache:"no-store"});
-    if (!response.ok)
-        throw new Error("Cannot fetch " + DISK_PATH + ": HTTP " + response.status);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length !== 143360)
-        throw new Error("SID.dsk must be 143360 bytes; received " + bytes.length);
-    if (typeof EMU_mountDiskImage !== "function" ||
-        EMU_mountDiskImage(bytes, 7, "D1", DISK_PATH) !== true)
-        throw new Error("Failed to mount SID.dsk in PR#6, drive 1.");
+    if (!offline.some(d => d.path === DISK_PATH))
+        throw new Error("This RetroAppleJS build does not embed " + DISK_PATH +
+            ". Update the emulator to the SID/HGRA Pasteboard version.");
+
+    const mounted = await apple.disk.loadOffline({
+        slot:6, drive:1, path:DISK_PATH
+    });
+    if (mounted?.bytes !== 143360 || mounted?.slot !== 6)
+        throw new Error("Embedded SID.dsk was not mounted correctly in S6,D1.");
 }
 
 // Wait until DOS has finished the command AND returned to keyboard polling.
