@@ -1905,6 +1905,14 @@ function mergeActionMap(dst,src)
         if(bDebug)
             console.log("EMU_apple2io.js - attach(<"+dcode+" #"+oCOM.getHexWord(attachHash)+" to "+hostPCODE+">)");
 
+        // RUN can unmute the emulator before a Pasteboard state machine mounts
+        // a SID card. Its SIDAUDIO child is created only during provisioning,
+        // so the earlier global unlock did not see it. Notify the shared
+        // audio manager when this endpoint actually becomes available.
+        if(createdInstance && device.audioDevice===true &&
+           typeof EMU_audio_onDeviceAttached==="function")
+            EMU_audio_onDeviceAttached(device);
+
         return device;
     }
 
