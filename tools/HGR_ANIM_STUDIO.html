@@ -9,11 +9,12 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button,input,select{font:inherit;color:inherit;background:#171c22;border:1px solid var(--border);border-radius:6px;padding:7px 10px}button{cursor:pointer}button:disabled,input:disabled,select:disabled{opacity:.45;cursor:not-allowed}button:hover:not(:disabled){border-color:var(--accent)}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}input[type=range]{padding:0;accent-color:var(--accent);width:100%;min-width:100px}a{color:var(--accent)}[hidden]{display:none!important}.app{max-width:1380px;margin:auto;padding:16px}.topbar,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.topbar{margin-bottom:14px}.topbar h1{font-size:23px;margin:0 auto 0 0}.panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;min-width:0}.panel h2{font-size:16px;margin:0 0 8px}.panel p{margin:7px 0}.small{font-size:12px;color:var(--muted)}.status{margin:10px 0 0;overflow-wrap:anywhere}.error{color:var(--bad)}.controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin-bottom:12px}.slider{display:grid;grid-template-columns:auto minmax(100px,1fr) 42px;align-items:center;gap:10px;margin:8px 0}output,.number{font-variant-numeric:tabular-nums}.slider output{color:var(--accent);font-weight:600;text-align:right}.slider label{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}.canvasWrap{background:#000;border:1px solid var(--border);border-radius:6px;overflow:hidden}.canvasWrap canvas{display:block;width:100%;height:auto;image-rendering:pixelated}.legend{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;color:var(--muted);font-size:12px}.swatch{display:inline-block;width:11px;height:11px;border:1px solid #b2b9c3;margin-right:4px;vertical-align:-1px}.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}.stat{padding:9px;border:1px solid var(--border);border-radius:6px}.stat strong{font-size:19px;font-variant-numeric:tabular-nums;display:block}.stat span{font-size:12px;color:var(--muted)}.inspector{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;min-height:36px;color:var(--muted)}.fileInfo{overflow-wrap:anywhere}.transitionLabel{font-weight:600;color:var(--accent)}.bar{height:5px;border-radius:4px;background:#303842;overflow:hidden}.bar>div{height:100%;background:var(--accent);width:0}.hint{margin:10px 0;color:var(--muted);font-size:12px}@media(max-width:780px){.controls,.grid{grid-template-columns:1fr}.topbar h1{width:100%}}
 .maskTools{margin:8px 0}.maskTools button[aria-pressed="true"]{border-color:var(--accent);background:#263443}.maskTools button{padding:5px 9px}.maskEditInfo{min-height:1.5em}.maskBrush{cursor:crosshair;touch-action:none}.rasterInfo{margin:7px 0;overflow-wrap:anywhere}
 .brushCanvasWrap{position:relative}.brushOutline{position:absolute;pointer-events:none;border:1px solid #fff;box-shadow:0 0 0 1px #000;z-index:1}.brushOutline.exclude{border-style:dashed}
+.binaryTable{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;margin-top:8px}.binaryTable th,.binaryTable td{text-align:right;padding:5px 8px;border-bottom:1px solid var(--border);white-space:nowrap}.binaryTable th:first-child,.binaryTable td:first-child{text-align:left}.binaryTable th{color:var(--muted)}#binaryDetails{margin-top:8px}#binaryDetails summary{cursor:pointer}
 </style>
 </head>
 <body>
 <main class="app">
-  <header class="topbar"><h1>HGR Animation Studio</h1><a href="./ConvertHGR.html">ConvertHGR</a><button id="openBtn" type="button">Open Animation JSON…</button><button id="saveProject" type="button" disabled>Save Animation JSON…</button><input id="fileInput" type="file" accept=".json,application/json" hidden></header>
+  <header class="topbar"><h1>HGR Animation Studio</h1><a href="./ConvertHGR.html">ConvertHGR</a><button id="openBtn" type="button">Open Animation JSON…</button><button id="saveProject" type="button" disabled>Save Animation JSON…</button><button id="saveBinary" type="button" disabled>Save HGR Animation Binary…</button><input id="fileInput" type="file" accept=".json,application/json" hidden></header>
   <section class="panel controls" aria-label="Animation controls">
     <div>
       <h2>Frame transition</h2>
@@ -39,6 +40,12 @@
       <div class="bar" aria-hidden="true"><div id="changeBar"></div></div>
     </div>
   </section>
+  <section class="panel" style="margin-bottom:12px" aria-label="Binary export">
+    <div class="row"><h2 style="margin:0 auto 0 0">Binary export</h2><button id="analyzeBinary" type="button" disabled>Analyze binary size</button></div>
+    <p class="small">Includes the initial 8 KB HGR page and adaptive per-transition updates. Only selected bytes may be changed; identical writes may be omitted. Loop closure is checked against the initial page.</p>
+    <div id="binaryReport" class="small" role="status" aria-live="polite">—</div>
+    <details id="binaryDetails" hidden><summary>Transition encoding details</summary><div style="overflow:auto"><table class="binaryTable"><thead><tr><th>Transition</th><th>Selected</th><th>Different</th><th>Written</th><th>Encoding</th><th>Record bytes</th><th>Target mismatch</th></tr></thead><tbody id="binaryRows"></tbody></table></div></details>
+  </section>
   <div class="grid">
     <section class="panel"><h2 id="previousHeading">Previous processed RGB frame</h2><div class="canvasWrap"><canvas id="previousCanvas" width="280" height="192" aria-label="Previous processed RGB image"></canvas></div></section>
     <section class="panel"><h2 id="currentHeading">Current processed RGB frame</h2><div class="canvasWrap"><canvas id="currentCanvas" width="280" height="192" aria-label="Current processed RGB image"></canvas></div></section>
@@ -58,7 +65,7 @@
       <div id="inspector" class="inspector">Move over either map to inspect a seven-pixel byte group.</div>
     </section>
   </div>
-  <p class="hint">Transitions compare consecutive selected frames, in the order stored in the JSON file. Manual edits are stored separately per transition, survive threshold and granularity changes, and take priority over the automatic selection. Save Animation JSON preserves all final change masks, manual edits and project settings. The first frame is the initial reference. Enable Loop animation to include and edit the last-to-first transition. No sprite serialization is performed.</p>
+  <p class="hint">Transitions compare consecutive selected frames, in the order stored in the JSON file. Manual edits are stored separately per transition, survive threshold and granularity changes, and take priority over the automatic selection. Save Animation JSON preserves all final change masks, manual edits and project settings. The first frame is the initial reference. Enable Loop animation to include and edit the last-to-first transition. Binary export includes the initial HGR page and selected updates; no player is included.</p>
 </main>
 <script>
 'use strict';
@@ -247,6 +254,149 @@ function projectJSONParts(animation,settings,edits){
  parts.push('],"animationStudio":'+JSON.stringify(studio)+'}\n');
  return parts;
 }
+/* HGR_BINARY_EXPORT_BEGIN */
+// HGRA v1. All multibyte integers are little-endian. See docs/HGR_ANIMATION_BINARY.md.
+const HGRA_HEADER_BYTES=16,HGRA_RECORD_BYTES=7;
+const HGRA_MODE={EMPTY:0,RUNS:1,BITMAP:2,XY:3};
+const HGRA_MODE_NAMES=['No writes','Packed runs','Byte bitmap','X/Y mask'];
+function putLE16(out,offset,value){out[offset]=value&255;out[offset+1]=(value>>>8)&255;}
+function putLE32(out,offset,value){for(let i=0;i<4;i++)out[offset+i]=(value>>>(i*8))&255;}
+function hgraDelay(frame){
+ const ms=Math.round(frame.delayMs??0);
+ if(!Number.isSafeInteger(ms)||ms<0||ms>0xffffffff)throw new Error('Frame delay is outside the HGRA uint32 range.');
+ return ms;
+}
+function countMask(mask){let count=0;for(const bit of mask)count+=bit;return count;}
+function packedMask(mask){
+ const bytes=new Uint8Array(Math.ceil(mask.length/8));
+ for(let i=0;i<mask.length;i++)if(mask[i])bytes[i>>3]|=1<<(i&7);
+ return bytes;
+}
+function maskBit(bytes,i){return (bytes[i>>3]>>>(i&7))&1;}
+function selectedHgrData(mask,page,height){
+ const data=new Uint8Array(countMask(mask));let pos=0;
+ for(let y=0;y<height;y++)for(let b=0;b<BYTES_PER_ROW;b++){
+  if(mask[y*BYTES_PER_ROW+b])data[pos++]=page[hgrOffset(y,b)];
+ }
+ return data;
+}
+function joinBinaryParts(parts){
+ const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let pos=0;
+ for(const part of parts){out.set(part,pos);pos+=part.length;}
+ return out;
+}
+function encodePackedRuns(mask,page,height){
+ // Convert the visual mask to native HGR memory order before building runs.
+ const native=new Uint8Array(PAGE_BYTES);
+ for(let y=0;y<height;y++)for(let b=0;b<BYTES_PER_ROW;b++)if(mask[y*BYTES_PER_ROW+b])native[hgrOffset(y,b)]=1;
+ const bytes=[];
+ for(let offset=0;offset<PAGE_BYTES;){
+  if(!native[offset]){offset++;continue;}
+  let length=1;
+  while(length<255&&offset+length<PAGE_BYTES&&native[offset+length])length++;
+  const header=offset|((length<=7?length-1:7)<<13);
+  bytes.push(header&255,header>>>8);
+  if(length>=8)bytes.push(length);
+  for(let i=0;i<length;i++)bytes.push(page[offset+i]);
+  offset+=length;
+ }
+ return Uint8Array.from(bytes);
+}
+function encodeMaskCandidates(mask,page,height,granularity){
+ const written=countMask(mask);
+ if(!written)return [{mode:HGRA_MODE.EMPTY,payload:new Uint8Array(0),written:0}];
+ const data=selectedHgrData(mask,page,height);
+ const candidates=[
+  {mode:HGRA_MODE.RUNS,payload:encodePackedRuns(mask,page,height),written},
+  {mode:HGRA_MODE.BITMAP,payload:joinBinaryParts([packedMask(mask),data]),written}
+ ];
+ const xy=projectRasterMask(mask,height,granularity);
+ // Projection is a superset. Equal counts imply an exact Cartesian mask.
+ // Do not widen edited masks to save on headers.
+ if(xy.changed===written)candidates.push({mode:HGRA_MODE.XY,payload:joinBinaryParts([packedMask(xy.columns),packedMask(xy.rows),data]),written});
+ return candidates;
+}
+function chooseHgraEncoding(selected,displayed,target,height,granularity){
+ const changed=new Uint8Array(selected.length);let different=0,selectedCount=0;
+ for(let y=0;y<height;y++)for(let b=0;b<BYTES_PER_ROW;b++){
+  const i=y*BYTES_PER_ROW+b,offset=hgrOffset(y,b);
+  if(selected[i]){
+   selectedCount++;
+   if(displayed[offset]!==target[offset]){changed[i]=1;different++;}
+  }
+ }
+ // The full selected mask may admit a smaller X/Y header even if some
+ // bytes already match. Both candidates produce exactly the same page.
+ const candidates=encodeMaskCandidates(changed,target,height,granularity);
+ if(different&&different<selectedCount)candidates.push(...encodeMaskCandidates(selected,target,height,granularity));
+ candidates.sort((a,b)=>a.payload.length-b.payload.length||a.written-b.written||a.mode-b.mode);
+ return {...candidates[0],different,selectedCount};
+}
+// Offline reference decoder used solely to verify exported update records.
+// This is not the Apple II playback implementation.
+function applyHgraPayload(page,mode,payload,height,granularity){
+ let pos=0,written=0;
+ function take(){if(pos>=payload.length)throw new Error('Truncated HGRA payload.');return payload[pos++];}
+ if(mode===HGRA_MODE.EMPTY){
+  if(payload.length)throw new Error('Invalid empty HGRA payload.');
+ }else if(mode===HGRA_MODE.RUNS){
+  while(pos<payload.length){
+   const header=take()|(take()<<8),offset=header&8191,code=header>>>13;
+   const length=code===7?take():code+1;
+   if(length<1||(code===7&&length<8)||offset+length>PAGE_BYTES)throw new Error('Invalid HGRA run.');
+   for(let i=0;i<length;i++){page[offset+i]=take();written++;}
+  }
+ }else if(mode===HGRA_MODE.BITMAP){
+  const count=BYTES_PER_ROW*height,header=Math.ceil(count/8);
+  if(payload.length<header)throw new Error('Truncated HGRA bitmap.');
+  pos=header;
+  for(let y=0;y<height;y++)for(let b=0;b<BYTES_PER_ROW;b++)if(maskBit(payload,y*BYTES_PER_ROW+b)){page[hgrOffset(y,b)]=take();written++;}
+ }else if(mode===HGRA_MODE.XY){
+  const rowBytes=Math.ceil(Math.ceil(height/granularity)/8);
+  if(payload.length<5+rowBytes)throw new Error('Truncated HGRA X/Y mask.');
+  pos=5+rowBytes;
+  const rows=payload.subarray(5,5+rowBytes);
+  for(let y=0;y<height;y++)if(maskBit(rows,Math.floor(y/granularity)))for(let b=0;b<BYTES_PER_ROW;b++)if(maskBit(payload,b)){page[hgrOffset(y,b)]=take();written++;}
+ }else throw new Error('Unknown HGRA encoding.');
+ if(pos!==payload.length)throw new Error('Unexpected HGRA payload bytes.');
+ return written;
+}
+function visibleHgrMismatch(a,b,height){
+ let count=0;
+ for(let y=0;y<height;y++)for(let x=0;x<BYTES_PER_ROW;x++){const i=hgrOffset(y,x);if(a[i]!==b[i])count++;}
+ return count;
+}
+function buildHgraBinary(animation,settings,edits){
+ const studio=buildStudioProject(animation,settings,edits),snapshot=studio.settings;
+ const height=animation.height,g=snapshot.verticalGranularity,initial=animation.frames[0].hgr;
+ if(animation.frames.length>0xffffffff)throw new Error('Too many animation frames.');
+ const header=new Uint8Array(HGRA_HEADER_BYTES);
+ header.set([0x48,0x47,0x52,0x41,1,height,snapshot.loopAnimation?1:0,g]);
+ putLE32(header,8,animation.frames.length);putLE32(header,12,hgraDelay(animation.frames[0]));
+ const parts=[header,initial],displayed=initial.slice(),decoded=initial.slice(),records=[];
+ let bytes=HGRA_HEADER_BYTES+PAGE_BYTES,totalSelected=0,totalDifferent=0,totalWritten=0;
+ for(let i=0;i<studio.transitions.length;i++){
+  const t=studio.transitions[i],target=transitionFrames(animation,i+1).current;
+  const selected=Uint8Array.from(t.changeMask);
+  const encoded=chooseHgraEncoding(selected,displayed,target.hgr,height,g);
+  if(encoded.payload.length>65535)throw new Error('HGRA transition payload is too large.');
+  const record=new Uint8Array(HGRA_RECORD_BYTES);
+  record[0]=encoded.mode;putLE16(record,1,encoded.payload.length);putLE32(record,3,hgraDelay(target));
+  parts.push(record,encoded.payload);bytes+=record.length+encoded.payload.length;
+  // Simulate the intended selected writes, then independently apply the
+  // encoded payload and verify every byte, including excluded areas/holes.
+  for(let y=0;y<height;y++)for(let b=0;b<BYTES_PER_ROW;b++)if(selected[y*BYTES_PER_ROW+b]){
+   const offset=hgrOffset(y,b);displayed[offset]=target.hgr[offset];
+  }
+  const actualWritten=applyHgraPayload(decoded,encoded.mode,encoded.payload,height,g);
+  if(actualWritten!==encoded.written||!decoded.every((v,p)=>v===displayed[p]))throw new Error('HGRA verification failed at transition '+(i+1)+'.');
+  totalSelected+=encoded.selectedCount;totalDifferent+=encoded.different;totalWritten+=encoded.written;
+  records.push({fromFrame:t.fromFrame,toFrame:t.toFrame,selected:encoded.selectedCount,different:encoded.different,written:encoded.written,mode:encoded.mode,bytes:record.length+encoded.payload.length,targetMismatch:visibleHgrMismatch(displayed,target.hgr,height)});
+ }
+ const loopMismatch=snapshot.loopAnimation?visibleHgrMismatch(displayed,initial,height):null;
+ return {parts,bytes,records,totalSelected,totalDifferent,totalWritten,loopMismatch};
+}
+/* HGR_BINARY_EXPORT_END */
 // Paint a line through raster cells, avoiding gaps between pointer events.
 function walkRasterCells(a,b,visit){
  let x=a.b,y=a.group;
@@ -350,7 +500,7 @@ function diffPreview(diff,mask,height,showMask){
   const ready=!!animation&&!loading;
   $('prevBtn').disabled=!ready||position<=1;
   $('nextBtn').disabled=!ready||position>=activeTransitionCount();
-  for(const id of ['frameSlider','threshold','byteMask','highlight','segmentsOnly','verticalGranularity','previewXYRaster','includeTool','excludeTool','brushSize','saveProject','loopAnimation'])$(id).disabled=!ready;
+  for(const id of ['frameSlider','threshold','byteMask','highlight','segmentsOnly','verticalGranularity','previewXYRaster','includeTool','excludeTool','brushSize','saveProject','loopAnimation','saveBinary','analyzeBinary'])$(id).disabled=!ready;
   const edits=currentEdits();
   $('undoMaskEdit').disabled=!ready||!edits?.history.length;
   $('resetMaskEdits').disabled=!ready||!edits?.overrides.some(v=>v!==0);
@@ -383,9 +533,15 @@ function diffPreview(diff,mask,height,showMask){
   $('byteMask').checked=settings.showByteMask;
   $('loopAnimation').checked=settings.loopAnimation;
  }
+ function invalidateBinaryReport(){
+  $('binaryReport').textContent='Analysis not current — analyze or export again.';
+  $('binaryReport').classList.toggle('error',false);
+  $('binaryDetails').hidden=true;
+ }
  function renderThreshold(){
   $('thresholdValue').textContent=$('threshold').value;
   if(!transition)return;
+  invalidateBinaryReport();
   const settings=studioSettings();
   const {candidate,local,projection,automatic}=automaticMaskFor(transition.byteMax,animation.height,settings);
   const previewXY=settings.previewXYRaster;
@@ -450,6 +606,39 @@ function diffPreview(diff,mask,height,showMask){
    selectTransition(next.studio?.settings.transitionIndex??1);
    status('Loaded '+animation.frames.length+' frames; '+activeTransitionCount()+' transitions.'+(next.studio?' Saved masks and project settings restored.':''));
   }catch(error){if(token!==loadToken)return;loading=false;status('Unable to load animation: '+error.message,true);controls();}
+ }
+ function displayBinaryReport(result){
+  const n=result.records.length,delta=result.bytes-HGRA_HEADER_BYTES-PAGE_BYTES;
+  const maxMismatch=result.records.reduce((max,r)=>Math.max(max,r.targetMismatch),0);
+  const summary=result.bytes.toLocaleString('en-US')+' B ('+(result.bytes/1024).toFixed(2)+' KiB) · initial page 8,192 B · '+n+' records / '+delta.toLocaleString('en-US')+' B · '+result.totalWritten.toLocaleString('en-US')+' writes. Largest target mismatch: '+maxMismatch+' visible HGR bytes.';
+  const loop=result.loopMismatch===null?'':result.loopMismatch===0?' Loop returns exactly to the initial visible HGR image.':' Warning: loop closure leaves '+result.loopMismatch+' visible HGR bytes different from the initial image; excluded bytes were not overridden.';
+  $('binaryReport').textContent=summary+loop;
+  $('binaryReport').classList.toggle('error',result.loopMismatch>0);
+  const body=$('binaryRows');body.textContent='';
+  for(const record of result.records){
+   const tr=document.createElement('tr');
+   for(const value of [record.fromFrame+' → '+record.toFrame,record.selected,record.different,record.written,HGRA_MODE_NAMES[record.mode],record.bytes,record.targetMismatch]){
+    const td=document.createElement('td');td.textContent=String(value);tr.appendChild(td);
+   }
+   body.appendChild(tr);
+  }
+  $('binaryDetails').hidden=false;
+ }
+ function analyzeOrSaveBinary(save){
+  if(!animation||loading)return;
+  finishStroke();
+  try{
+   const result=buildHgraBinary(animation,studioSettings(),manualEdits);
+   displayBinaryReport(result);
+   if(save){
+    const name=projectFileName.replace(/\.json$/i,'').replace(/-studio$/i,'')+'.hgra';
+    const url=URL.createObjectURL(new Blob(result.parts,{type:'application/octet-stream'}));
+    const a=document.createElement('a');a.href=url;a.download=name;
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    status('Exported '+name+' — '+result.bytes.toLocaleString('en-US')+' bytes. See binary analysis for loop verification.');
+   }
+  }catch(error){invalidateBinaryReport();$('binaryReport').textContent='Unable to build binary: '+error.message;$('binaryReport').classList.toggle('error',true);}
  }
  function saveProject(){
   if(!animation||loading)return;
@@ -543,6 +732,7 @@ function diffPreview(diff,mask,height,showMask){
  $('previewXYRaster').onchange=()=>{finishStroke();renderThreshold();};
  $('loopAnimation').onchange=()=>{finishStroke();hideBrushOutline();selectTransition(position);};
  $('saveProject').onclick=saveProject;
+ $('saveBinary').onclick=()=>analyzeOrSaveBinary(true);$('analyzeBinary').onclick=()=>analyzeOrSaveBinary(false);
  $('openBtn').onclick=()=>{$('fileInput').value='';$('fileInput').click();};
  $('fileInput').onchange=e=>loadFile(e.target.files[0]);
  $('prevBtn').onclick=()=>selectTransition(position-1);$('nextBtn').onclick=()=>selectTransition(position+1);
