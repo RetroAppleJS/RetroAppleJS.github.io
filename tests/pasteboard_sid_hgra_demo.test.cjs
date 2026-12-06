@@ -76,7 +76,7 @@ test("actual SID.dsk catalog, load addresses and interrupt patch are correct", (
 });
 
 function demoFixture(allowPlay = true) {
-    const mem = new Uint8Array(65536), events = [];
+    const mem = new Uint8Array(65536), events = [], uiSnapshots=[];
     let speed = 100, mode = "canvas";
     const card = code => ({
         id: {PCODE:code},
@@ -85,6 +85,22 @@ function demoFixture(allowPlay = true) {
     });
     const io = {
         slots:Array.from({length:9},(_,i)=>({slotTitle:"PR#"+(i-1)})),
+        slot_ctx:{peripheral_slots:{}},
+        slotsRender(hostId,slots){
+            assert.equal(hostId,"peripheral_slots");
+            assert.equal(slots,this.slots);
+            uiSnapshots.push([this.slots[5]?.peripheral?.id.PCODE||null,
+                this.slots[7]?.peripheral?.id.PCODE||null]);
+            events.push("slot-manager:refresh");
+        },
+        refreshDeviceToolboxes(arg){
+            assert.equal(arg.id,"devices");
+            events.push("device-controls:refresh");
+        },
+        refreshMountedPeripheralUI(){
+            this.slotsRender("peripheral_slots",this.slots);
+            this.refreshDeviceToolboxes({id:"devices"});
+        },
         SLOT2obj(n){return this.slots[n]?.peripheral||null;},
         scanPeripheralContainers(){return {SID:{PCODE:"SID"},DISKII:{PCODE:"DISKII"}};},
         mount(_config,info,n){
@@ -153,7 +169,7 @@ function demoFixture(allowPlay = true) {
     const data={};
     const config=make(apple,{log(){}},()=>{},data,...Object.values(globalApi));
     return {
-        events,mem,data,config,
+        events,mem,data,config,uiSnapshots,
         get speed(){return speed;},
         get mode(){return mode;},
         async run() {
@@ -176,7 +192,11 @@ test("demo mounts SID/DISKII, boots at 400%, starts music then runs IRQ-enabled 
     assert.equal(f.mode,"threejs");
     assert.equal(f.speed,100);
     assert.equal(f.mem[0x8001],0x58);
-    assert.deepEqual(f.events.filter(s=>!s.startsWith("attach:") && !s.startsWith("restart:") && !s.startsWith("write:")),[
+    assert.deepEqual(f.uiSnapshots,[["SID",null],["SID","DISKII"]],
+        "Slot Manager must reflect each mounted peripheral immediately");
+    assert.equal(f.events.filter(e=>e==="device-controls:refresh").length,2);
+    assert.deepEqual(f.events.filter(s=>!s.startsWith("attach:") && !s.startsWith("restart:") &&
+        !s.startsWith("write:") && !s.endsWith(":refresh")),[
         "mount:SID@4", "CPU 400", "mount:DISKII@6",
         "disk:disks/Audio/SID.dsk", "reboot",
         "BLOAD HGRA_PLAY", "BLOAD MR_OIZO.HGRA", "BRUN SID_PLAY3",
