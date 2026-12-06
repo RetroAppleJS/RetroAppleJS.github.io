@@ -31,6 +31,22 @@ function ioBus() {
     return io;
 }
 
+// Keep the Slot Manager and peripheral control toolbox in sync with live
+// io.slots, including mounts performed directly by this Pasteboard script.
+// The fallback also works in emulator builds preceding refreshMountedPeripheralUI.
+function refreshMountedUI() {
+    const io = ioBus();
+    if (typeof io.refreshMountedPeripheralUI === "function") {
+        io.refreshMountedPeripheralUI();
+        return;
+    }
+    if (typeof io.slotsRender === "function")
+        for (const id of Object.keys(io.slot_ctx || {}))
+            io.slotsRender(id, io.slots);
+    if (typeof io.refreshDeviceToolboxes === "function")
+        io.refreshDeviceToolboxes({id:"devices"});
+}
+
 function ensureSIDSlot4() {
     const io = ioBus();
     const slot = io.slots[5]; // Internal +1 numbering: physical PR#4.
@@ -128,6 +144,7 @@ const states = {
     configure: async ({apple, console, data}) => {
         data.steps = [];
         ensureSIDSlot4();
+        refreshMountedUI();
         data.steps.push("SID mounted in PR#4");
         await apple.cpu.setSpeed(400);
         data.steps.push("CPU 400%");
@@ -139,6 +156,7 @@ const states = {
 
     insertDisk: async ({apple, console, data}) => {
         await mountDisk(apple);
+        refreshMountedUI();
         data.steps.push("SID.dsk in PR#6,D1");
         console.log("Mounted " + DISK_PATH);
         return "bootDisk";
