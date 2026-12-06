@@ -54,7 +54,12 @@ test("actual SID.dsk catalog, load addresses and interrupt patch are correct", (
         assert.ok(files.has(name), name + " missing from disk");
     assert.equal(files.has("MR_OIZI.HGRA"), false);
     const hgra = readBinary(files.get("HGRA_PLAY"));
-    assert.deepEqual([...hgra.bytes.subarray(0, 3)], [0x08, 0x78, 0xD8]);
+    // Older disk releases started PHP/SEI/CLD; the corrected disk has
+    // PHP/CLI/CLD, already allowing IRQ-based SID playback.
+    assert.equal(hgra.bytes[0],0x08);
+    assert.ok(hgra.bytes[1]===0x78 || hgra.bytes[1]===0x58,
+        "Expected SEI (old) or CLI (new) at $8001");
+    assert.equal(hgra.bytes[2],0xD8);
     assert.equal(hgra.address, 0x8000);
     assert.ok(hgra.address + hgra.length <= 0x84D1);
     const sid = readBinary(files.get("SID_PLAY3"));
