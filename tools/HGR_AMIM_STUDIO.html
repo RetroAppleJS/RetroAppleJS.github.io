@@ -108,8 +108,8 @@ function thresholdByteMap(byteMax,threshold){
 // Same artifact-colour lookup as res/EMU_DEVICE_video_canvas.js hgr_PixelColor,
 // sampled at each pixel with the phase bit of its own native HGR byte.
 const HGR_PALETTE=[
- [0,0,0],[0x2f,0xbc,0x1a],[0xd0,0x43,0xe5],[255,255,255],
- [0,0,0],[0xd0,0x6a,0x1a],[0x2f,0x95,0xe5],[255,255,255]
+ [0,0,0],[0xd0,0x43,0xe5],[0x2f,0x95,0xe5],
+ [0xd0,0x6a,0x1a],[0x2f,0xbc,0x1a],[255,255,255]
 ];
 function hgrColorIndex(x,l,m,r,phase){
  const b=((x&1)<<4)|(l<<3)|(m<<2)|(r<<1)|phase;
