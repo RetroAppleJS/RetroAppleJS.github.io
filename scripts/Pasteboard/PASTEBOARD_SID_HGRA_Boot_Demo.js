@@ -8,9 +8,9 @@
  * Catalog correction: the repository disk has MR_OIZO.HGRA (letter O),
  * not MR_OIZI.HGRA. The source stream is staged at $2000/$4000.
  *
- * IMPORTANT: disk HGRA_PLAY currently begins PHP / SEI / CLD.
- * SEI prevents SID IRQs. After BLOAD, replace only $8001: $78 -> $58
- * (SEI -> CLI) IN RAM. Nothing on the .dsk is modified.
+ * IRQ compatibility: older disks may have PHP / SEI / CLD at $8000.
+ * If $8001 is SEI ($78), replace only that byte with CLI ($58) IN RAM.
+ * Updated disks already contain CLI and need no patch. No disk writes.
  *
  * The current SID_PLAY3 on this disk loads at $84D1 and ends at $95FF.
  * It is compatible with HGRA_PLAY at $8000 and the HGRA data at $2000.
