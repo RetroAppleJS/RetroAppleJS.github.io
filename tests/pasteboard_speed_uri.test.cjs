@@ -21,8 +21,9 @@ function hostFixture(script="console.log('Hello');",url="https://example.test/in
     function node(tag) {
         const item={
             tagName:tag,hidden:false,style:{},children:[],
-            value:"",textContent:"",disabled:false,
-            addEventListener(){},setAttribute(){},focus(){},
+            value:"",textContent:"",disabled:false,listeners:{},
+            addEventListener(kind,handler){this.listeners[kind]=handler;},
+            setAttribute(){},focus(){},
             querySelector(){return null;},appendChild(child){this.children.push(child);},
             scrollTop:0
         };
@@ -141,6 +142,51 @@ test("STOP restores prior CPU speed even when the script's finally cannot await"
     assert.equal(fixture.api.stop(),true);
     assert.equal(fixture.currentSpeed(),100);
     assert.deepEqual(fixture.speedCalls,[400,100]);
+});
+
+test("RUN button unlocks speaker audio synchronously within the user gesture", () => {
+    const f=hostFixture();
+    f.api.ui.open();
+    f.elements.EMU_pasteboardScriptCatalog.hidden=true;
+    f.elements.EMU_pasteboardScriptEditor.value=
+        'const states={start:()=>({done:true})};';
+    const calls=[];
+    f.g.EMU_audio_event_unlock=()=>{
+        // AudioContext.resume must happen before the asynchronous frame.
+        calls.push(["unlock",f.api.stateMachine.inspect()]);
+    };
+    assert.equal(f.elements.EMU_pasteboardScriptRun.onclick(),true);
+    assert.deepEqual(calls,[["unlock",null]]);
+    assert.equal(f.api.stateMachine.inspect().state,"start");
+    assert.equal(f.elements.EMU_pasteboardScriptRun.onclick(),false,
+        "Clicking RUN while active must not re-unlock audio");
+    assert.equal(calls.length,1);
+    assert.equal(f.api.stop(),true);
+
+    // Non-gesture integration calls must not try to unlock WebAudio.
+    assert.equal(f.api.run(),true);
+    assert.equal(calls.length,1);
+    assert.equal(f.api.stop(),true);
+});
+
+test("Ctrl/Cmd+Enter uses the same immediate audio unlock and works if unavailable", () => {
+    const f=hostFixture();
+    f.api.ui.open();
+    f.elements.EMU_pasteboardScriptCatalog.hidden=true;
+    f.elements.EMU_pasteboardScriptEditor.value=
+        'const states={start:()=>({done:true})};';
+    const calls=[];
+    f.g.EMU_audio_event_unlock=()=>{calls.push("unlock");};
+    const ev={ctrlKey:true,metaKey:false,key:"Enter",preventDefault(){calls.push("prevent");}};
+    f.elements.EMU_pasteboardScriptEditor.listeners.keydown(ev);
+    assert.deepEqual(calls,["prevent","unlock"]);
+    assert.equal(f.api.stateMachine.inspect().state,"start");
+    f.api.stop();
+
+    delete f.g.EMU_audio_event_unlock;
+    assert.equal(f.elements.EMU_pasteboardScriptRun.onclick(),true,
+        "Missing audio subsystem must not prevent scripts from running");
+    f.api.stop();
 });
 
 test("pscript round-trips Unicode and newlines using existing Deflate and Base64URL format", () => {

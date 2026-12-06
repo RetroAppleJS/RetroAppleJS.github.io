@@ -10,6 +10,14 @@ Scripts execute directly in the page as asynchronous JavaScript functions.
 The pasteboard API uses the existing Apple II device model without a Web Worker,
 secondary CPU scheduler, synthetic keyboard events, or external worker fetch.
 
+Clicking **RUN** (or pressing **Ctrl/Cmd+Enter** in the editor) calls the
+emulator's existing `EMU_audio_event_unlock()` synchronously from that user
+gesture, before starting the frame-driven state machine. This prepares and
+unmutes the Apple II speaker and attached audio devices using the same path
+as the emulator's other sound-enabling buttons. Programmatic
+`EMU_PASTEBOARD_SCRIPT.run()` does not attempt to bypass browser audio
+gesture requirements.
+
 The editor is a **document-absolutely positioned companion**, not a fixed
 window or an overlay tied to the Apple II screen. Macros can temporarily hide
 it to let users watch the screen and show it again without interrupting
