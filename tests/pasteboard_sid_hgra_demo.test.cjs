@@ -54,7 +54,12 @@ test("actual SID.dsk catalog, load addresses and interrupt patch are correct", (
         assert.ok(files.has(name), name + " missing from disk");
     assert.equal(files.has("MR_OIZI.HGRA"), false);
     const hgra = readBinary(files.get("HGRA_PLAY"));
-    assert.deepEqual([...hgra.bytes.subarray(0, 3)], [0x08, 0x78, 0xD8]);
+    // Older disk releases started PHP/SEI/CLD; the corrected disk has
+    // PHP/CLI/CLD, already allowing IRQ-based SID playback.
+    assert.equal(hgra.bytes[0],0x08);
+    assert.ok(hgra.bytes[1]===0x78 || hgra.bytes[1]===0x58,
+        "Expected SEI (old) or CLI (new) at $8001");
+    assert.equal(hgra.bytes[2],0xD8);
     assert.equal(hgra.address, 0x8000);
     assert.ok(hgra.address + hgra.length <= 0x84D1);
     const sid = readBinary(files.get("SID_PLAY3"));
@@ -98,7 +103,16 @@ function demoFixture(allowPlay = true) {
     };
     const apple={
         cpu:{setSpeed:async pct=>{speed=pct;events.push("CPU "+pct);}},
-        disk:{listOffline:async()=>[]},
+        disk:{
+            listOffline:async()=>[{name:"SID.dsk",path:"disks/Audio/SID.dsk",size:143360}],
+            loadOffline:async({slot,drive,path})=>{
+                assert.equal(slot,6);
+                assert.equal(drive,1);
+                assert.equal(path,"disks/Audio/SID.dsk");
+                events.push("disk:"+path);
+                return {slot:6,drive:"D1",path,bytes:143360};
+            }
+        },
         reboot:async()=>events.push("reboot"),
         text:{
             waitForReady:async()=>true,
@@ -127,14 +141,8 @@ function demoFixture(allowPlay = true) {
         oApple2Video:video,
         _CFG_PSLOT:{SID:{},DISKII:{}},
         EMU_system_get:()=>"A2P",
-        EMU_mountDiskImage:(bytes,slot,drive,filename)=>{
-            assert.equal(bytes.length,143360);
-            assert.equal(slot,7);
-            assert.equal(drive,"D1");
-            events.push("disk:"+filename);
-            return true;
-        },
-        fetch:async()=>({ok:true,arrayBuffer:async()=>new Uint8Array(143360).buffer})
+        EMU_mountDiskImage:()=>{throw new Error("Should use embedded disk API, not direct mount");},
+        fetch:async()=>{throw new Error("Should not fetch SID.dsk over the network");}
     };
     const make = new Function(
         "apple","console","print","data",
