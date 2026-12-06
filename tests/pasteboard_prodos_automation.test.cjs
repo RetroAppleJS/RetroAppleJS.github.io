@@ -369,7 +369,7 @@ test("checked-in ProDOS test script matches the IDE ProDOS Demo", () => {
     const match=ui.match(/var PRODOS_STATE_SCRIPT = (\[[\s\S]*?\]\.join\("\\n"\));/);
     assert.ok(match);
     const bundled=vm.runInNewContext(match[1]);
-    const pathToScript=path.join(ROOT,"docs/examples/PASTEBOARD_ProDOS8_Offline_Boot.js");
+    const pathToScript=path.join(ROOT,"scripts/Pasteboard/PASTEBOARD_ProDOS8_Offline_Boot.js");
     const standalone=fs.readFileSync(pathToScript,"utf8");
     assert.equal(standalone.trimEnd(),bundled);
     const factory=new Function("apple","console","print","data",

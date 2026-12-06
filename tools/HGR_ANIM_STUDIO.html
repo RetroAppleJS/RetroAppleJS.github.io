@@ -10,6 +10,7 @@
 .maskTools{margin:8px 0}.maskTools button[aria-pressed="true"]{border-color:var(--accent);background:#263443}.maskTools button{padding:5px 9px}.maskEditInfo{min-height:1.5em}.maskBrush{cursor:crosshair;touch-action:none}.rasterInfo{margin:7px 0;overflow-wrap:anywhere}
 .brushCanvasWrap{position:relative}.brushOutline{position:absolute;pointer-events:none;border:1px solid #fff;box-shadow:0 0 0 1px #000;z-index:1}.brushOutline.exclude{border-style:dashed}
 .binaryTable{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;margin-top:8px}.binaryTable th,.binaryTable td{text-align:right;padding:5px 8px;border-bottom:1px solid var(--border);white-space:nowrap}.binaryTable th:first-child,.binaryTable td:first-child{text-align:left}.binaryTable th{color:var(--muted)}#binaryDetails{margin-top:8px}#binaryDetails summary{cursor:pointer}
+.cutRange input{width:5.5em;max-width:100%}.ramStats{margin-bottom:6px}#ramBar.overBudget{background:var(--bad)}#ramStatus{margin:5px 0 10px}.ramStats .error{color:var(--bad)}
 </style>
 </head>
 <body>
@@ -21,6 +22,9 @@
       <div id="fileInfo" class="small fileInfo">Load the RGB Animation JSON exported by ConvertHGR.</div>
       <div class="row"><button id="prevBtn" type="button" aria-label="Previous transition" disabled>←</button><button id="nextBtn" type="button" aria-label="Next transition" disabled>→</button><span id="transitionLabel" class="transitionLabel">—</span></div>
       <div class="slider"><label for="frameSlider">Transition</label><input id="frameSlider" type="range" min="1" max="1" value="1" step="1" disabled><output id="framePosition" for="frameSlider">—</output></div>
+      <div class="row"><button id="cutPrevious" type="button" disabled>Remove previous frame</button><button id="cutCurrent" type="button" disabled>Remove current frame</button><button id="undoCut" type="button" disabled>Undo frame cut</button></div>
+      <div class="row cutRange"><label for="cutStart">Remove frame positions</label><input id="cutStart" type="number" min="1" max="1" value="1" step="1" disabled><label for="cutEnd">to</label><input id="cutEnd" type="number" min="1" max="1" value="1" step="1" disabled><button id="cutRange" type="button" disabled>Remove range</button></div>
+      <div class="small">Positions are 1-based in the current sequence. At least two frames must remain. Removed frame durations are discarded.</div>
       <div class="row"><label class="small"><input id="loopAnimation" type="checkbox" disabled> Loop animation (last → first)</label></div>
       <div id="status" role="status" aria-live="polite" class="status small">Open a file to begin. All processing is local.</div>
     </div>
@@ -43,6 +47,13 @@
   <section class="panel" style="margin-bottom:12px" aria-label="Binary export">
     <div class="row"><h2 style="margin:0 auto 0 0">Binary export</h2><button id="analyzeBinary" type="button" disabled>Analyze binary size</button></div>
     <p class="small">Starts with the initial 8 KB HGR page, followed by the animation header and adaptive per-transition updates. BLOAD at $2000 places animation data at $4000. Only selected bytes may be changed; identical writes may be omitted. Loop closure is checked against the initial page.</p>
+    <div class="stats ramStats">
+      <div class="stat"><strong id="ramAnimation">—</strong><span>Animation data / 8,192 B (page 2)</span></div>
+      <div class="stat"><strong id="ramRemaining">—</strong><span id="ramRemainingLabel">Page 2 remaining</span></div>
+      <div class="stat"><strong id="ramTotal">—</strong><span>Total HGRA bytes / 16,384 B</span></div>
+    </div>
+    <div class="bar" role="progressbar" id="ramMeter" aria-label="HGR page 2 RAM budget" aria-valuemin="0" aria-valuemax="8192"><div id="ramBar"></div></div>
+    <div id="ramStatus" class="small" role="status" aria-live="polite">Load an animation to calculate its RAM budget.</div>
     <div id="binaryReport" class="small" role="status" aria-live="polite">—</div>
     <details id="binaryDetails" hidden><summary>Transition encoding details</summary><div style="overflow:auto"><table class="binaryTable"><thead><tr><th>Transition</th><th>Selected</th><th>Different</th><th>Written</th><th>Encoding</th><th>Record bytes</th><th>Target mismatch</th></tr></thead><tbody id="binaryRows"></tbody></table></div></details>
   </section>
@@ -281,6 +292,36 @@ function appendAnimation(base,incoming,settings,edits){
   discardedClosure:!!edits.get(first)?.overrides.some(v=>v!==0),
   importedMasks:incoming.studio?incoming.frames.length-1:0};
 }
+// Remove frames by current sequence position, not original GIF frame number.
+// Transfer edits only if the exact directed frame pair survives the cut.
+function remapTransitionEdits(before,after,edits){
+ const pairKeys=new Map();
+ for(let p=1;p<=before.frames.length;p++){
+  const edit=edits.get(p);if(!edit)continue;
+  const {previous,current}=transitionFrames(before,p);
+  pairKeys.set(previous.frameNumber+':'+current.frameNumber,edit);
+ }
+ const mapped=new Map();
+ for(let p=1;p<=after.frames.length;p++){
+  const {previous,current}=transitionFrames(after,p);
+  const edit=pairKeys.get(previous.frameNumber+':'+current.frameNumber);
+  if(edit)mapped.set(p,edit);
+ }
+ return mapped;
+}
+function cutAnimation(base,start,end,edits){
+ const count=base.frames.length;
+ if(!Number.isInteger(start)||!Number.isInteger(end)||start<1||end<start||end>count)throw new Error('Choose a valid inclusive frame position range.');
+ if(count-(end-start+1)<2)throw new Error('At least two frames must remain.');
+ const removed=base.frames.slice(start-1,end),frames=base.frames.slice(0,start-1).concat(base.frames.slice(end));
+ const history=Array.isArray(base.metadata.cutHistory)?base.metadata.cutHistory:[];
+ const metadata={...base.metadata,selectedFrameCount:frames.length,cutHistory:[...history,{firstFrameIndex:start-1,frameNumbers:removed.map(f=>f.frameNumber)}]};
+ const animation={...base,frames,metadata,studio:null},mapped=remapTransitionEdits(base,animation,edits);
+ let discarded=0;
+ for(const edit of edits.values())if(edit.overrides.some(v=>v!==0))discarded++;
+ for(const edit of mapped.values())if(edit.overrides.some(v=>v!==0))discarded--;
+ return {animation,edits:mapped,removed,discarded,reviewPosition:Math.max(1,start-1)};
+}
 function projectJSONParts(animation,settings,edits){
  const studio=buildStudioProject(animation,settings,edits);
  // Serialize one frame at a time; don't duplicate all RGB/HGR arrays in memory.
@@ -405,8 +446,11 @@ function visibleHgrMismatch(a,b,height){
  for(let y=0;y<height;y++)for(let x=0;x<BYTES_PER_ROW;x++){const i=hgrOffset(y,x);if(a[i]!==b[i])count++;}
  return count;
 }
-function buildHgraBinary(animation,settings,edits){
- const studio=buildStudioProject(animation,settings,edits),snapshot=studio.settings;
+// Both live analysis and synchronous binary export consume this same encoder.
+// Yield after each verified record so live analysis can stay responsive.
+function* hgraBinarySteps(animation,settings,edits){
+ const snapshot=readStudioSettings(settings,animation.frames.length);
+ const count=transitionCount(animation.frames.length,snapshot.loopAnimation);
  const height=animation.height,g=snapshot.verticalGranularity,initial=animation.frames[0].hgr;
  if(animation.frames.length>0xffffffff)throw new Error('Too many animation frames.');
  const header=new Uint8Array(HGRA_HEADER_BYTES);
@@ -414,9 +458,11 @@ function buildHgraBinary(animation,settings,edits){
  putLE32(header,8,animation.frames.length);putLE32(header,12,hgraDelay(animation.frames[0]));
  const parts=[initial,header],displayed=initial.slice(),decoded=initial.slice(),records=[];
  let bytes=HGRA_HEADER_BYTES+PAGE_BYTES,totalSelected=0,totalDifferent=0,totalWritten=0;
- for(let i=0;i<studio.transitions.length;i++){
-  const t=studio.transitions[i],target=transitionFrames(animation,i+1).current;
-  const selected=Uint8Array.from(t.changeMask);
+ for(let i=0;i<count;i++){
+  const {previous,current:target}=transitionFrames(animation,i+1);
+  const {byteMax}=buildDiffMap(previous.rgb,target.rgb,height);
+  const {automatic}=automaticMaskFor(byteMax,height,snapshot);
+  const selected=applyManualMask(automatic.mask,edits.get(i+1)?.overrides).mask;
   const encoded=chooseHgraEncoding(selected,displayed,target.hgr,height,g);
   if(encoded.payload.length>65535)throw new Error('HGRA transition payload is too large.');
   const record=new Uint8Array(HGRA_RECORD_BYTES);
@@ -430,10 +476,16 @@ function buildHgraBinary(animation,settings,edits){
   const actualWritten=applyHgraPayload(decoded,encoded.mode,encoded.payload,height,g);
   if(actualWritten!==encoded.written||!decoded.every((v,p)=>v===displayed[p]))throw new Error('HGRA verification failed at transition '+(i+1)+'.');
   totalSelected+=encoded.selectedCount;totalDifferent+=encoded.different;totalWritten+=encoded.written;
-  records.push({fromFrame:t.fromFrame,toFrame:t.toFrame,selected:encoded.selectedCount,different:encoded.different,written:encoded.written,mode:encoded.mode,bytes:record.length+encoded.payload.length,targetMismatch:visibleHgrMismatch(displayed,target.hgr,height)});
+  records.push({fromFrame:previous.frameNumber,toFrame:target.frameNumber,selected:encoded.selectedCount,different:encoded.different,written:encoded.written,mode:encoded.mode,bytes:record.length+encoded.payload.length,targetMismatch:visibleHgrMismatch(displayed,target.hgr,height)});
+  yield i+1;
  }
  const loopMismatch=snapshot.loopAnimation?visibleHgrMismatch(displayed,initial,height):null;
  return {parts,bytes,records,totalSelected,totalDifferent,totalWritten,loopMismatch};
+}
+function buildHgraBinary(animation,settings,edits){
+ const steps=hgraBinarySteps(animation,settings,edits);
+ let step;do{step=steps.next();}while(!step.done);
+ return step.value;
 }
 /* HGR_BINARY_EXPORT_END */
 // Paint a line through raster cells, avoiding gaps between pointer events.
@@ -525,6 +577,7 @@ function diffPreview(diff,mask,height,showMask){
  const $=id=>document.getElementById(id);
  let animation=null,position=1,transition=null,byteState=null,loadToken=0,loading=false;
  let manualEdits=new Map(),paintMode=0,stroke=null,projectFileName='';
+ let cutUndo=null,budgetTimer=null,budgetGeneration=0,budgetResult=null;
  const granularity=()=>Number($('verticalGranularity').value);
  const loopEnabled=()=>$('loopAnimation').checked;
  const activeTransitionCount=()=>animation?transitionCount(animation.frames.length,loopEnabled()):0;
@@ -540,6 +593,10 @@ function diffPreview(diff,mask,height,showMask){
   $('prevBtn').disabled=!ready||position<=1;
   $('nextBtn').disabled=!ready||position>=activeTransitionCount();
   for(const id of ['frameSlider','threshold','byteMask','highlight','segmentsOnly','verticalGranularity','previewXYRaster','includeTool','excludeTool','brushSize','saveProject','loopAnimation','saveBinary','analyzeBinary','appendBtn'])$(id).disabled=!ready;
+  const canCut=ready&&animation.frames.length>2;
+  for(const id of ['cutPrevious','cutCurrent','cutRange','cutStart','cutEnd'])$(id).disabled=!canCut;
+  $('undoCut').disabled=!ready||!cutUndo;
+  if(ready){for(const id of ['cutStart','cutEnd'])$(id).max=String(animation.frames.length);}
   const edits=currentEdits();
   $('undoMaskEdit').disabled=!ready||!edits?.history.length;
   $('resetMaskEdits').disabled=!ready||!edits?.overrides.some(v=>v!==0);
@@ -572,15 +629,69 @@ function diffPreview(diff,mask,height,showMask){
   $('byteMask').checked=settings.showByteMask;
   $('loopAnimation').checked=settings.loopAnimation;
  }
+ function cancelBudget(){
+  budgetGeneration++;
+  clearTimeout(budgetTimer);budgetTimer=null;budgetResult=null;
+ }
  function invalidateBinaryReport(){
-  $('binaryReport').textContent='Analysis not current — analyze or export again.';
+  cancelBudget();
+  $('binaryReport').textContent='Calculating current binary size…';
   $('binaryReport').classList.toggle('error',false);
   $('binaryDetails').hidden=true;
+  $('ramStatus').textContent='Updating exact RAM budget…';
+  for(const id of ['ramAnimation','ramRemaining','ramTotal'])$(id).textContent='—';
+  $('ramBar').style.width='0%';
+  $('ramMeter').removeAttribute('aria-valuenow');
  }
- function renderThreshold(){
+ function showRamBudget(result){
+  const used=result.bytes-PAGE_BYTES,remaining=PAGE_BYTES-used,over=remaining<0;
+  $('ramAnimation').textContent=used.toLocaleString('en-US')+' B';
+  $('ramRemaining').textContent=Math.abs(remaining).toLocaleString('en-US')+' B';
+  $('ramRemainingLabel').textContent=over?'Page 2 over budget':'Page 2 remaining';
+  $('ramTotal').textContent=result.bytes.toLocaleString('en-US')+' B';
+  $('ramRemaining').classList.toggle('error',over);
+  $('ramBar').classList.toggle('overBudget',over);
+  $('ramBar').style.width=Math.min(100,used/PAGE_BYTES*100)+'%';
+  $('ramMeter').setAttribute('aria-valuenow',String(Math.min(PAGE_BYTES,used)));
+  $('ramMeter').setAttribute('aria-valuetext',used+' of '+PAGE_BYTES+' bytes');
+  $('ramStatus').textContent=(used/PAGE_BYTES*100).toFixed(1)+'% of page 2 · '+result.records.length+' transitions · '+(over?'Does not fit current player RAM range.':'Fits $4000–$5FFF.')+(result.loopMismatch>0?' Loop mismatch: '+result.loopMismatch+' bytes.':'');
+  $('ramStatus').classList.toggle('error',over||result.loopMismatch>0);
+ }
+ function budgetError(error){
+  $('ramStatus').textContent='RAM calculation failed: '+error.message;
+  $('ramStatus').classList.toggle('error',true);
+  $('binaryReport').textContent=$('ramStatus').textContent;
+  $('binaryReport').classList.toggle('error',true);
+ }
+ function scheduleBudget(){
+  invalidateBinaryReport();
+  if(!animation||loading)return;
+  const generation=budgetGeneration,project=animation,settings=studioSettings(),edits=manualEdits;
+  // Debounce painting and slider input. Between chunks the UI can respond.
+  budgetTimer=setTimeout(()=>{
+   if(generation!==budgetGeneration||loading)return;
+   const steps=hgraBinarySteps(project,settings,edits),count=transitionCount(project.frames.length,settings.loopAnimation);
+   function chunk(){
+    if(generation!==budgetGeneration||loading)return;
+    try{
+     let step;
+     for(let i=0;i<4;i++){step=steps.next();if(step.done)break;}
+     if(step.done){
+      budgetResult=step.value;budgetTimer=null;showRamBudget(budgetResult);
+      displayBinaryReport(budgetResult);
+     }else{
+      $('ramStatus').textContent='Calculating RAM budget: '+step.value+' / '+count+' transitions…';
+      budgetTimer=setTimeout(chunk,0);
+     }
+    }catch(error){budgetTimer=null;budgetError(error);}
+   }
+   chunk();
+  },100);
+ }
+ function renderThreshold(updateBudget=true){
   $('thresholdValue').textContent=$('threshold').value;
   if(!transition)return;
-  invalidateBinaryReport();
+  if(updateBudget!==false)scheduleBudget();
   const settings=studioSettings();
   const {candidate,local,projection,automatic}=automaticMaskFor(transition.byteMax,animation.height,settings);
   const previewXY=settings.previewXYRaster;
@@ -618,7 +729,7 @@ function diffPreview(diff,mask,height,showMask){
   const clips=Array.isArray(animation.metadata.appendHistory)?animation.metadata.appendHistory.length:0;
   $('fileInfo').textContent=(animation.sourceName||projectFileName)+' — '+WIDTH+'×'+animation.height+' — '+animation.frames.length+' frames'+(clips?' ('+clips+' append'+(clips===1?'':'s')+')':'');
  }
- function selectTransition(value){
+ function selectTransition(value,updateBudget=false){
   if(!animation||loading)return;
   finishStroke();hideBrushOutline();
   position=Math.max(1,Math.min(activeTransitionCount(),Math.trunc(value)));
@@ -631,7 +742,7 @@ function diffPreview(diff,mask,height,showMask){
   $('previousHeading').textContent='Previous RGB — frame '+previous.frameNumber;
   $('currentHeading').textContent='Current RGB — frame '+current.frameNumber;
   putRGB('previousCanvas',previous.rgb);putRGB('currentCanvas',current.rgb);
-  renderThreshold();controls();
+  renderThreshold(updateBudget);controls();
  }
  async function loadFile(file){
   if(!file)return;
@@ -640,15 +751,16 @@ function diffPreview(diff,mask,height,showMask){
   try{
    const text=await file.text();if(token!==loadToken)return;
    const next=parseAnimation(JSON.parse(text));
-   animation=next;manualEdits=next.studio?.edits??new Map();paintMode=0;loading=false;projectFileName=file.name;
+   animation=next;manualEdits=next.studio?.edits??new Map();cutUndo=null;paintMode=0;loading=false;projectFileName=file.name;
    if(next.studio)restoreStudioSettings(next.studio.settings);
    else $('loopAnimation').checked=false;
    for(const id of canvasIds){$(id).width=WIDTH;$(id).height=animation.height;}
    $('frameSlider').max=String(activeTransitionCount());
    updateFileInfo();
-   selectTransition(next.studio?.settings.transitionIndex??1);
+   $('cutStart').value='1';$('cutEnd').value='1';
+   selectTransition(next.studio?.settings.transitionIndex??1,true);
    status('Loaded '+animation.frames.length+' frames; '+activeTransitionCount()+' transitions.'+(next.studio?' Saved masks and project settings restored.':''));
-  }catch(error){if(token!==loadToken)return;loading=false;status('Unable to load animation: '+error.message,true);controls();}
+  }catch(error){if(token!==loadToken)return;loading=false;status('Unable to load animation: '+error.message,true);controls();if(animation)scheduleBudget();}
  }
  async function appendFile(file){
   if(!file||!animation||loading)return;
@@ -658,15 +770,49 @@ function diffPreview(diff,mask,height,showMask){
    const text=await file.text();if(token!==loadToken)return;
    const incoming=parseAnimation(JSON.parse(text),true);
    const result=appendAnimation(animation,incoming,studioSettings(),manualEdits);
-   animation=result.animation;manualEdits=result.edits;loading=false;
+   animation=result.animation;manualEdits=result.edits;cutUndo=null;loading=false;
    updateFileInfo();
-   selectTransition(result.bridgePosition);
+   selectTransition(result.bridgePosition,true);
    let message='Appended '+incoming.frames.length+' frame'+(incoming.frames.length===1?'':'s')+'; '+animation.frames.length+' total, '+activeTransitionCount()+' transitions. Join selected for review.';
    if(result.importedMasks)message+=' Restored '+result.importedMasks+' imported internal masks.';
    if(loopEnabled())message+=' New loop closure recalculated.';
    if(result.discardedClosure)message+=' Previous loop-closure edits discarded because the last frame changed.';
    status(message);
-  }catch(error){if(token!==loadToken)return;loading=false;status('Unable to append animation: '+error.message,true);controls();}
+  }catch(error){if(token!==loadToken)return;loading=false;status('Unable to append animation: '+error.message,true);controls();if(animation)scheduleBudget();}
+ }
+ function removeFrames(start,end){
+  if(!animation||loading)return;
+  finishStroke();
+  try{
+   const result=cutAnimation(animation,start,end,manualEdits);
+   // One structural undo; restoring the cut also restores its original masks.
+   cutUndo={animation,edits:manualEdits,position};
+   animation=result.animation;manualEdits=result.edits;
+   updateFileInfo();$('cutStart').value=String(Math.min(start,animation.frames.length));$('cutEnd').value=$('cutStart').value;
+   selectTransition(result.reviewPosition,true);
+   status('Removed '+result.removed.length+' frame'+(result.removed.length===1?'':'s')+'; '+animation.frames.length+' remain. '+(start===1?'Initial HGR image replaced. ':'')+(result.discarded?'Discarded '+result.discarded+' edited masks for changed frame pairs. ':'')+'New transitions recalculated.');
+  }catch(error){status('Unable to remove frames: '+error.message,true);}
+ }
+ function undoFrameCut(){
+  if(!animation||loading||!cutUndo)return;
+  finishStroke();
+  const prior=cutUndo;cutUndo=null;
+  // Retain subsequent edits on pairs that still existed after the cut.
+  const survivingPairs=new Map();
+  for(let p=1;p<=animation.frames.length;p++){
+   const {previous,current}=transitionFrames(animation,p);
+   survivingPairs.set(previous.frameNumber+':'+current.frameNumber,manualEdits.get(p));
+  }
+  const restored=new Map(prior.edits);
+  for(let p=1;p<=prior.animation.frames.length;p++){
+   const {previous,current}=transitionFrames(prior.animation,p),key=previous.frameNumber+':'+current.frameNumber;
+   if(survivingPairs.has(key)){
+    const edit=survivingPairs.get(key);if(edit)restored.set(p,edit);else restored.delete(p);
+   }
+  }
+  animation=prior.animation;manualEdits=restored;
+  updateFileInfo();$('cutStart').value='1';$('cutEnd').value='1';
+  selectTransition(prior.position,true);status('Frame cut undone; '+animation.frames.length+' frames restored.');
  }
  function displayBinaryReport(result){
   const n=result.records.length,delta=result.bytes-HGRA_HEADER_BYTES-PAGE_BYTES;
@@ -694,8 +840,10 @@ function diffPreview(diff,mask,height,showMask){
   if(!animation||loading)return;
   finishStroke();
   try{
-   const result=buildHgraBinary(animation,studioSettings(),manualEdits);
-   displayBinaryReport(result);
+   const cached=budgetResult;
+   cancelBudget();
+   const result=cached||buildHgraBinary(animation,studioSettings(),manualEdits);
+   budgetResult=result;showRamBudget(result);displayBinaryReport(result);
    if(save){
     const name=projectFileName.replace(/\.json$/i,'').replace(/-studio$/i,'')+'.hgra';
     const url=URL.createObjectURL(new Blob(result.parts,{type:'application/octet-stream'}));
@@ -704,7 +852,7 @@ function diffPreview(diff,mask,height,showMask){
     setTimeout(()=>URL.revokeObjectURL(url),1000);
     status('Exported '+name+' — '+result.bytes.toLocaleString('en-US')+' bytes. See binary analysis for loop verification.');
    }
-  }catch(error){invalidateBinaryReport();$('binaryReport').textContent='Unable to build binary: '+error.message;$('binaryReport').classList.toggle('error',true);}
+  }catch(error){invalidateBinaryReport();budgetError(error);}
  }
  function saveProject(){
   if(!animation||loading)return;
@@ -750,7 +898,7 @@ function diffPreview(diff,mask,height,showMask){
   finishStroke();
   paintMode=paintMode===value?0:value;
   hideBrushOutline();
-  renderThreshold();controls();
+  renderThreshold(false);controls();
  }
  function paintPoint(event){
   if(!stroke||event.pointerId!==stroke.pointerId)return;
@@ -796,7 +944,11 @@ function diffPreview(diff,mask,height,showMask){
  $('verticalGranularity').onchange=()=>{finishStroke();hideBrushOutline();renderThreshold();};
  $('brushSize').oninput=()=>{finishStroke();hideBrushOutline();$('brushSizeValue').textContent=String(brushSize());};
  $('previewXYRaster').onchange=()=>{finishStroke();renderThreshold();};
- $('loopAnimation').onchange=()=>{finishStroke();hideBrushOutline();selectTransition(position);};
+ $('loopAnimation').onchange=()=>{finishStroke();hideBrushOutline();selectTransition(position,true);};
+ $('cutPrevious').onclick=()=>removeFrames(position,position);
+ $('cutCurrent').onclick=()=>{const p=position%animation.frames.length+1;removeFrames(p,p);};
+ $('cutRange').onclick=()=>removeFrames(Number($('cutStart').value),Number($('cutEnd').value));
+ $('undoCut').onclick=undoFrameCut;
  $('saveProject').onclick=saveProject;
  $('saveBinary').onclick=()=>analyzeOrSaveBinary(true);$('analyzeBinary').onclick=()=>analyzeOrSaveBinary(false);
  $('openBtn').onclick=()=>{$('fileInput').value='';$('fileInput').click();};
