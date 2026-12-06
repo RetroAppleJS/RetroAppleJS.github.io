@@ -47,13 +47,13 @@
       <div id="diffLegend" class="legend"><span><span class="swatch" style="background:#000"></span>0 — identical</span><span><span class="swatch" style="background:#fff"></span>255 — maximum difference</span></div>
     </section>
     <section class="panel">
-      <div class="row"><h2 style="margin-right:auto">Rendered HGR — changing bytes</h2><label class="small"><input id="highlight" type="checkbox" checked disabled> Highlight changes</label></div>
+      <div class="row"><h2 style="margin-right:auto">Rendered HGR — changing bytes</h2><div class="row" role="radiogroup" aria-label="HGR preview mode"><label class="small"><input id="highlight" name="hgrPreviewMode" type="radio" checked disabled> Highlight changes</label><label class="small"><input id="segmentsOnly" name="hgrPreviewMode" type="radio" disabled> Segments only</label></div></div>
       <div class="row maskTools" role="group" aria-label="Manual HGR mask tools"><button id="includeTool" type="button" aria-pressed="false" disabled>+ Include</button><button id="excludeTool" type="button" aria-pressed="false" disabled>− Exclude</button><button id="undoMaskEdit" type="button" disabled>Undo</button><button id="resetMaskEdits" type="button" disabled>Reset edits</button></div>
-      <div class="slider"><label for="brushSize">Brush size (pixels)</label><input id="brushSize" type="range" min="1" max="10" value="1" step="1" disabled><output id="brushSizeValue" for="brushSize">1</output></div>
+      <div class="slider"><label for="brushSize">Brush size (pixels)</label><input id="brushSize" type="range" min="1" max="20" value="1" step="1" disabled><output id="brushSizeValue" for="brushSize">1</output></div>
       <div class="small">Square brush; all intersected HGR segments are included or excluded.</div>
       <div class="small maskEditInfo" id="maskEditInfo">Select a tool, then click or drag on the HGR image.</div>
       <div class="canvasWrap brushCanvasWrap"><canvas id="hgrCanvas" width="280" height="192" aria-label="Current HGR image with unchanged byte groups dimmed"></canvas><div id="brushOutline" class="brushOutline" aria-hidden="true" hidden></div></div>
-      <div class="legend"><span><span class="swatch" style="background:#808080"></span>Excluded: 50%</span><span><span class="swatch" style="background:#fff"></span>Included: 100%</span></div>
+      <div id="hgrLegend" class="legend"><span><span class="swatch" style="background:#808080"></span>Excluded: 50%</span><span><span class="swatch" style="background:#fff"></span>Included: 100%</span></div><div id="segmentsLegend" class="legend" hidden><span><span class="swatch" style="background:#000"></span>Excluded: black</span><span><span class="swatch" style="background:#fff"></span>Included: white</span></div>
       <div id="inspector" class="inspector">Move over either map to inspect a seven-pixel byte group.</div>
     </section>
   </div>
@@ -181,7 +181,7 @@ function paintRasterCell(overrides,height,granularity,b,group,value,undo){
 // Brush size is measured in image pixels, not in byte columns.
 // Snap every intersected pixel to its HGR byte column and vertical group.
 function brushRasterBounds(x,y,size,height,granularity){
- const n=Math.max(1,Math.min(10,Math.trunc(size)||1));
+ const n=Math.max(1,Math.min(20,Math.trunc(size)||1));
  const left=x-Math.floor((n-1)/2),top=y-Math.floor((n-1)/2);
  const x0=Math.max(0,left),x1=Math.min(WIDTH-1,left+n-1);
  const y0=Math.max(0,top),y1=Math.min(height-1,top+n-1);
@@ -246,7 +246,7 @@ function diffPreview(diff,mask,height,showMask){
  let animation=null,position=1,transition=null,byteState=null,loadToken=0,loading=false;
  let manualEdits=new Map(),paintMode=0,stroke=null;
  const granularity=()=>Number($('verticalGranularity').value);
- const brushSize=()=>Math.max(1,Math.min(10,Number($('brushSize').value)||1));
+ const brushSize=()=>Math.max(1,Math.min(20,Number($('brushSize').value)||1));
  function currentEdits(create=false){
   if(!manualEdits.has(position)&&create)manualEdits.set(position,{overrides:new Int8Array(BYTES_PER_ROW*animation.height),history:[]});
   return manualEdits.get(position);
@@ -257,7 +257,7 @@ function diffPreview(diff,mask,height,showMask){
   const ready=!!animation&&!loading;
   $('prevBtn').disabled=!ready||position<=1;
   $('nextBtn').disabled=!ready||position>=animation.frames.length-1;
-  for(const id of ['frameSlider','threshold','byteMask','highlight','verticalGranularity','previewXYRaster','includeTool','excludeTool','brushSize'])$(id).disabled=!ready;
+  for(const id of ['frameSlider','threshold','byteMask','highlight','segmentsOnly','verticalGranularity','previewXYRaster','includeTool','excludeTool','brushSize'])$(id).disabled=!ready;
   const edits=currentEdits();
   $('undoMaskEdit').disabled=!ready||!edits?.history.length;
   $('resetMaskEdits').disabled=!ready||!edits?.overrides.some(v=>v!==0);
@@ -294,9 +294,19 @@ function diffPreview(diff,mask,height,showMask){
   $('unchangedCount').textContent=unchanged.toLocaleString('en-US');
   $('changedPercent').textContent=percent.toFixed(1)+'%';
   $('changeBar').style.width=percent+'%';
-  putRGBA('hgrCanvas',shadeHgrRGB(transition.rendered,mask,animation.height,$('highlight').checked));
+  renderHgrPreview();
   renderDiff();
   $('inspector').textContent='Move over either map to inspect a seven-pixel byte group.';
+ }
+ function renderHgrPreview(){
+  const segments=$('segmentsOnly').checked;
+  $('hgrLegend').hidden=segments;
+  $('segmentsLegend').hidden=!segments;
+  $('hgrCanvas').setAttribute('aria-label',segments?'Included HGR segments in white on black':'Current HGR image with excluded segments dimmed');
+  if(!transition||!byteState)return;
+  putRGBA('hgrCanvas',segments
+   ?diffPreview(transition.diff,byteState.mask,animation.height,true)
+   :shadeHgrRGB(transition.rendered,byteState.mask,animation.height,true));
  }
  function renderDiff(){
   if(!transition||!byteState)return;
@@ -364,7 +374,6 @@ function diffPreview(diff,mask,height,showMask){
   finishStroke();
   paintMode=paintMode===value?0:value;
   hideBrushOutline();
-  if(paintMode){$('highlight').checked=true;}
   renderThreshold();controls();
  }
  function paintPoint(event){
@@ -415,7 +424,7 @@ function diffPreview(diff,mask,height,showMask){
  $('fileInput').onchange=e=>loadFile(e.target.files[0]);
  $('prevBtn').onclick=()=>selectTransition(position-1);$('nextBtn').onclick=()=>selectTransition(position+1);
  $('frameSlider').oninput=e=>selectTransition(Number(e.target.value));
- $('threshold').oninput=renderThreshold;$('highlight').onchange=renderThreshold;$('byteMask').onchange=renderDiff;
+ $('threshold').oninput=renderThreshold;$('highlight').onchange=renderHgrPreview;$('segmentsOnly').onchange=renderHgrPreview;$('byteMask').onchange=renderDiff;
  $('diffCanvas').onpointermove=inspect;
  const hgrCanvas=$('hgrCanvas');
  hgrCanvas.onpointerdown=beginStroke;
