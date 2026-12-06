@@ -1,4 +1,4 @@
-# HGRA animation binary format — version 1
+# HGRA animation binary format — version 2
 
 This format is produced by **Save HGR Animation Binary…** in
 `tools/HGR_ANIM_STUDIO.html`. It is independent of the editable Animation
@@ -7,22 +7,50 @@ successive HGR updates; it does not contain RGB frames, difference maps,
 manual edit history or an executable player.
 
 All multi-byte integers are unsigned, little-endian. All addresses are
-offsets relative to an 8192-byte Apple II HGR memory page; a future player
-can add its chosen screen base ($2000 or $4000).
+offsets relative to an 8192-byte Apple II HGR memory page. In the intended
+memory layout the screen is HGR page 1 at $2000 and HGR page 2 is reserved
+for animation data, not for display or page flipping.
 
 ## File layout
 
-| Offset | Size | Meaning |
-| --- | ---: | --- |
-| 0 | 4 | ASCII magic `HGRA` (48 47 52 41 hex) |
-| 4 | 1 | Format version: 1 |
-| 5 | 1 | Visible graphics height: 160 or 192 |
-| 6 | 1 | Flags: bit 0 = looping; all other bits zero |
-| 7 | 1 | Vertical granularity for X/Y records: 1, 2, 4 or 8 |
-| 8 | 4 | Number of selected image frames N (at least 2) |
-| 12 | 4 | Initial frame duration in milliseconds |
-| 16 | 8192 | Initial HGR page, including its nonvisible bytes |
-| 8208 | variable | Transition records in animation order |
+The first 8192 bytes of the file are the unmodified initial HGR page.
+There is no prefix before the image. When the binary payload is loaded
+at $2000, the animation header starts at $4000 and transition records
+start at $4010.
+
+| File offset | Address after loading at $2000 | Size | Meaning |
+| --- | --- | ---: | --- |
+| $0000 | $2000 | 8192 | Initial HGR page, including its nonvisible bytes |
+| $2000 | $4000 | 4 | ASCII magic `HGRA` (48 47 52 41 hex) |
+| $2004 | $4004 | 1 | Format version: 2 |
+| $2005 | $4005 | 1 | Visible graphics height: 160 or 192 |
+| $2006 | $4006 | 1 | Flags: bit 0 = looping; all other bits zero |
+| $2007 | $4007 | 1 | Vertical granularity for X/Y records: 1, 2, 4 or 8 |
+| $2008 | $4008 | 4 | Number of selected image frames N (at least 2) |
+| $200C | $400C | 4 | Initial frame duration in milliseconds |
+| $2010 | $4010 | variable | Transition records in animation order |
+
+Version 2 relocates the header after the initial page; record encodings
+are unchanged from version 1. The raw payload can be imported as an
+Apple DOS binary file with load address $2000, then loaded using:
+
+```basic
+BLOAD MR_OIZO.HGRA,A$2000
+```
+
+The exported .hgra file is a raw memory payload, not a DOS 3.3 on-disk
+binary-file wrapper. The disk import process must supply the DOS binary
+load-address/length metadata when required; do not prepend it to the
+memory payload.
+
+The header and all transition records fit within HGR page 2
+($4000–$5FFF) if their combined length is at most 8192 bytes (16384
+bytes for the whole file). The analysis panel reports remaining fit
+or warns if the file extends beyond page 2. Larger files are still
+exportable but require additional available RAM; files exceeding
+57344 bytes cannot be loaded in their entirety at $2000 in a
+16-bit address space. Actual usable RAM is subject to DOS, the player
+and any other reserved memory.
 
 There are N−1 records in a linear animation and N records in a looping
 animation. The final looping record targets the first image again. There
@@ -127,5 +155,5 @@ mismatch is reported as a warning, not silently repaired; the user can
 edit the masks and export again.
 
 The binary is a compact, standalone data file. This version does not
-specify a 6502 implementation, load address for animation data, page
-flipping, video synchronization, audio, or playback speed guarantees.
+specify a 6502 implementation, page flipping, video synchronization,
+audio, or playback speed guarantees.
