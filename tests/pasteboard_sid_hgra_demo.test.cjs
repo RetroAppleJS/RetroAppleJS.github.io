@@ -98,7 +98,16 @@ function demoFixture(allowPlay = true) {
     };
     const apple={
         cpu:{setSpeed:async pct=>{speed=pct;events.push("CPU "+pct);}},
-        disk:{listOffline:async()=>[]},
+        disk:{
+            listOffline:async()=>[{name:"SID.dsk",path:"disks/Audio/SID.dsk",size:143360}],
+            loadOffline:async({slot,drive,path})=>{
+                assert.equal(slot,6);
+                assert.equal(drive,1);
+                assert.equal(path,"disks/Audio/SID.dsk");
+                events.push("disk:"+path);
+                return {slot:6,drive:"D1",path,bytes:143360};
+            }
+        },
         reboot:async()=>events.push("reboot"),
         text:{
             waitForReady:async()=>true,
@@ -127,14 +136,8 @@ function demoFixture(allowPlay = true) {
         oApple2Video:video,
         _CFG_PSLOT:{SID:{},DISKII:{}},
         EMU_system_get:()=>"A2P",
-        EMU_mountDiskImage:(bytes,slot,drive,filename)=>{
-            assert.equal(bytes.length,143360);
-            assert.equal(slot,7);
-            assert.equal(drive,"D1");
-            events.push("disk:"+filename);
-            return true;
-        },
-        fetch:async()=>({ok:true,arrayBuffer:async()=>new Uint8Array(143360).buffer})
+        EMU_mountDiskImage:()=>{throw new Error("Should use embedded disk API, not direct mount");},
+        fetch:async()=>{throw new Error("Should not fetch SID.dsk over the network");}
     };
     const make = new Function(
         "apple","console","print","data",
