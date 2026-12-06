@@ -212,6 +212,61 @@ test("pscript URL import opens the editor but never auto-executes source", () =>
     assert.equal(fixture.api.uri.importFromLocation(),false,"import is one-shot");
 });
 
+test("URL-imported Script popup waits for EMU_init and aligns beside Settings", async () => {
+    const f=hostFixture("", "https://example.test/index.html");
+    const source='const states={start:()=>({done:true})};';
+    f.g.location=new URL("https://example.test/index.html?pscript="+
+        f.api.uri.encode(source)+"&pscriptMode=state");
+
+    const rect=(left,top,width,height)=>({
+        left,top,width,height,right:left+width,bottom:top+height
+    });
+    const settings={hidden:true,style:{visibility:""},children:[]};
+    settings.children=[
+        {id:"systemBox",classList:{contains(x){return x==="toolbox";}},
+            getBoundingClientRect(){return settings.hidden?rect(0,0,0,0):rect(0,64,144,100);}},
+        {id:"slotsBox",classList:{contains(x){return x==="toolbox";}},
+            getBoundingClientRect(){return settings.hidden?rect(0,0,0,0):rect(148,64,488,100);}}
+    ];
+    f.elements["tab1.1"]=settings;
+    f.g.innerWidth=1400;
+    f.g.pageXOffset=0;
+    f.g.pageYOffset=0;
+    f.g.document.documentElement={clientWidth:1400};
+
+    const layoutSource=fs.readFileSync(path.join(ROOT,
+        "res/DBG_steptrace_scenario_layout.js"),"utf8");
+    vm.runInNewContext(layoutSource,{window:f.g});
+
+    // The Pasteboard onload listener is registered before EMU_init.
+    assert.equal(f.api.ui.init(),true);
+    assert.equal(f.elements.EMU_pasteboardScriptPopup,undefined,
+        "The URL must not open the popup before EMU_init builds its anchor");
+
+    // EMU_init now constructs the CPU debug reference popup. It belongs to
+    // Settings, which remains hidden during the Pasteboard URL import.
+    const dbg={hidden:true,style:{},
+        getBoundingClientRect() {
+            if(settings.hidden || this.hidden)return rect(0,0,0,0);
+            return rect(640+Number.parseFloat(this.style.left || "0"),64,
+                Number.parseFloat(this.style.width || "260"),300);
+        }
+    };
+    f.elements.cpuDbg_popup=dbg;
+    await new Promise(resolve=>setTimeout(resolve,15));
+
+    const popup=f.elements.EMU_pasteboardScriptPopup;
+    assert.ok(popup,"URL must open Pasteboard Script popup");
+    assert.equal(popup.hidden,false);
+    assert.equal(popup.style.position,"absolute");
+    assert.equal(popup.style.top,"64px");
+    assert.equal(popup.style.left,"908px");
+    assert.equal(popup.style.width,"460px");
+    assert.equal(settings.hidden,true,"Settings must remain hidden");
+    assert.equal(dbg.hidden,true,"Debugger must remain hidden");
+    assert.equal(f.elements.EMU_pasteboardScriptEditor.value,source);
+});
+
 test("Copy URI preserves other query parameters and URL fragment", async () => {
     const fixture=hostFixture("await apple.cpu.setSpeed(200);",
         "https://example.test/index.html?model=A2P#tab1");
