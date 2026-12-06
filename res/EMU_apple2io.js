@@ -501,6 +501,53 @@ function Apple2IO(vid,hostHardware)
         return observed;
     };
 
+    // Refresh the Slot Manager and peripheral control toolbox from the
+    // canonical live slot array, not the initial configured/default slots.
+    // Called after programmatic topology changes (e.g. Pasteboard SID mount).
+    this.refreshMountedPeripheralUI = function()
+    {
+        if(typeof document==="undefined" || !document.getElementById)
+            return false;
+        var updated=false;
+        for(var hostId in this.slot_ctx)
+        {
+            if(!Object.prototype.hasOwnProperty.call(this.slot_ctx,hostId) ||
+               !document.getElementById(hostId)) continue;
+            // A restart may replace this.slots; reset the renderer's reference.
+            this.slotsRender(hostId,this.slots);
+            updated=true;
+        }
+        if(document.getElementById("device_toolbox_body") &&
+           document.getElementById("devices") &&
+           typeof(this.refreshDeviceToolboxes)==="function")
+        {
+            this.refreshDeviceToolboxes({id:"devices"});
+            updated=true;
+        }
+        return updated;
+    };
+
+    // Defer and coalesce updates until *after* a caller has assigned
+    // mount().sInfo/peripheral and finished attaching auto-mounted devices.
+    // In particular mount() itself returns a peripheral; it does not yet
+    // commit it into this.slots, so updating inside mount() is premature.
+    var mountedUIRefreshQueued=false;
+    this.requestMountedPeripheralUIRefresh = function()
+    {
+        if(mountedUIRefreshQueued) return false;
+        mountedUIRefreshQueued=true;
+        var self=this;
+        Promise.resolve().then(function()
+        {
+            mountedUIRefreshQueued=false;
+            self.refreshMountedPeripheralUI();
+        }).catch(function(error)
+        {
+            console.warn("Could not refresh mounted-peripheral UI",error);
+        });
+        return true;
+    };
+
     this.provisionPeripheral = function(owner,model)
     {
         if(!owner) return false;
@@ -523,6 +570,8 @@ function Apple2IO(vid,hostHardware)
             this.attach(owner,deviceInfo);
         }
 
+        // All auto-attached devices and the slot record are now committed.
+        this.requestMountedPeripheralUIRefresh();
         return true;
     }    
 
@@ -2015,6 +2064,7 @@ function mergeActionMap(dst,src)
 
         delete slot.peripheral;
         refillEmptyIOActions();
+        this.requestMountedPeripheralUIRefresh();
 
         if(bDebug)
             console.log("EMU_apple2io.js - unmount(<"+peripheralPCODE(peripheral_obj)+" from "+slotN2name(slotN)+">)");

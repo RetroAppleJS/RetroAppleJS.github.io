@@ -361,6 +361,52 @@ test("Pasteboard companion must retain absolute document positioning", () => {
 });
 
 
+test("programmatic peripheral mounts coalesce UI updates from live slot array", async () => {
+    const source=fs.readFileSync(path.join(ROOT,"res/EMU_apple2io.js"),"utf8");
+    const start=source.indexOf("this.refreshMountedPeripheralUI = function()");
+    const end=source.indexOf("this.provisionPeripheral = function(",start);
+    assert.ok(start>0 && end>start,"Expected canonical Slot Manager refresh API");
+    const updates=[];
+    const slots=[{peripheral:{id:{PCODE:"A2BO"}}},{peripheral:{id:{PCODE:"SID"}}}];
+    const io={
+        slots,slot_ctx:{peripheral_slots:{slots:[]}},
+        slotsRender(hostId,sourceSlots) {
+            updates.push(["slots",hostId,sourceSlots]);
+            this.slot_ctx[hostId].slots=sourceSlots;
+        },
+        refreshDeviceToolboxes(arg){updates.push(["devices",arg.id]);}
+    };
+    const nodes={
+        peripheral_slots:{},device_toolbox_body:{},devices:{}
+    };
+    const context={
+        io,Promise,console,
+        document:{getElementById(id){return nodes[id] || null;}}
+    };
+    vm.runInNewContext("(function(){"+source.slice(start,end)+"}).call(io)",context);
+    assert.equal(io.requestMountedPeripheralUIRefresh(),true);
+    assert.equal(io.requestMountedPeripheralUIRefresh(),false,
+        "Back-to-back SID and Disk II mounts should require one redraw");
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(updates.length,2);
+    assert.equal(updates[0][0],"slots");
+    assert.equal(updates[0][1],"peripheral_slots");
+    assert.equal(updates[0][2],slots,"Must render canonical io.slots, not cached configuration");
+    assert.equal(io.slot_ctx.peripheral_slots.slots,slots);
+    assert.equal(updates[1][0],"devices");
+    assert.equal(updates[1][1],"devices");
+    assert.equal(io.refreshMountedPeripheralUI(),true,"Immediate refresh also supported");
+    assert.equal(updates.length,4);
+
+    // Both entry and exit paths must schedule the redraw after mutation.
+    const provision=source.slice(source.indexOf("this.provisionPeripheral = function("),
+        source.indexOf("this.restart = function()",source.indexOf("this.provisionPeripheral = function(")));
+    assert.match(provision,/this\.requestMountedPeripheralUIRefresh\(\)/);
+    const unmount=source.slice(source.indexOf("this.unmount = function("),
+        source.indexOf("this.mount = function(",source.indexOf("this.unmount = function(")));
+    assert.match(unmount,/delete slot\.peripheral;[\s\S]*this\.requestMountedPeripheralUIRefresh\(\)/);
+});
+
 test("bundled starter state machine sends a real BASIC command", async () => {
     const found=hostSource.match(/var DEFAULT_STATE_SCRIPT = (\[[\s\S]*?\]\.join\("\\n"\));/);
     assert.ok(found);
