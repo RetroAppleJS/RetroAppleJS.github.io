@@ -228,7 +228,11 @@ function liveAudioFixture({muted=true,enabled=false,paused=false}={}) {
     const begin=mainSource.indexOf("async function EMU_audio_try_unlock");
     const end=mainSource.indexOf("function loadDisk_fromBuffer",begin);
     assert.ok(begin>0 && end>begin);
-    vm.runInNewContext(mainSource.slice(begin,end)+
+    const helperStart=mainSource.indexOf("function EMU_audio_deviceNeedsOn");
+    const helperEnd=mainSource.indexOf("var EMU_audio_attaching=",helperStart);
+    assert.ok(helperStart>0 && helperEnd>helperStart);
+    vm.runInNewContext(mainSource.slice(helperStart,helperEnd)+
+        mainSource.slice(begin,end)+
         "\nthis.tryUnlock=EMU_audio_try_unlock;"+
         "\nthis.gestureUnlock=EMU_audio_event_unlock;",host);
     return {
@@ -272,6 +276,81 @@ test("Audio unlock preserves existing no-force and paused-mode mute guards",asyn
     assert.equal(await paused.tryUnlock(true),false);
     assert.equal(paused.soundState,"fa-volume-mute");
     assert.deepEqual(paused.calls,[]);
+});
+
+test("Already-running SID context with playbackEnabled=false is not treated as unmuted", async()=>{
+    const f=liveAudioFixture({muted:false,enabled:true});
+    let playing=false;
+    const sid={
+        audioDevice:true,audio:{state:"running"},
+        getAudioStats(){return {playbackEnabled:playing};},
+        async init(action){
+            f.calls.push("sid:"+action);
+            if(action==="audio_on")playing=true;
+        }
+    };
+    f.host.EMU_attachedAudioDevices=()=>[sid];
+    assert.equal(await f.tryUnlock(true),true);
+    assert.equal(playing,true,"SID needs its own audio_on command");
+    assert.ok(f.calls.includes("sid:audio_on"));
+});
+
+test("Dynamically attached SID auto-enables after Pasteboard RUN unmuted earlier", async()=>{
+    const f=liveAudioFixture({muted:false,enabled:true});
+    const mainStart=mainSource.indexOf("function EMU_audio_deviceNeedsOn");
+    const mainEnd=mainSource.indexOf("function EMU_smartportDevice",mainStart);
+    assert.ok(mainStart>0 && mainEnd>mainStart);
+    vm.runInNewContext(mainSource.slice(mainStart,mainEnd)+
+        "\nthis.onAudioAttach=EMU_audio_onDeviceAttached;",f.host);
+
+    const sid={
+        audioDevice:true,audio:undefined,playing:false,
+        getAudioStats(){return {playbackEnabled:this.playing};},
+        async init(action){
+            f.calls.push("sid:"+action);
+            if(action==="audio_ctx")this.audio={state:"running"};
+            if(action==="audio_on")this.playing=true;
+        }
+    };
+    assert.equal(f.host.onAudioAttach(sid),true);
+    // Duplicate notifications must not reinitialize or clear SID FIFO.
+    assert.equal(f.host.onAudioAttach(sid),false);
+    await new Promise(resolve=>setTimeout(resolve,10));
+    assert.deepEqual(f.calls,["sid:audio_ctx","sid:audio_on"]);
+    assert.equal(sid.playing,true);
+    assert.equal(f.host.onAudioAttach(sid),false,
+        "An already playing SID should not be restarted");
+    // Make sure this wiring remains in the real Apple II attachment path.
+    const ioSource=fs.readFileSync(path.join(ROOT,"res/EMU_apple2io.js"),"utf8");
+    assert.match(ioSource,/createdInstance\s*&&\s*device\.audioDevice===true\s*&&\s*typeof EMU_audio_onDeviceAttached/);
+    assert.match(ioSource,/EMU_audio_onDeviceAttached\(device\)/);
+});
+
+test("Late SID attach obeys mute/pause guards but handles in-progress RUN", async()=>{
+    const f=liveAudioFixture({muted:true,enabled:false});
+    const mainStart=mainSource.indexOf("function EMU_audio_deviceNeedsOn");
+    const mainEnd=mainSource.indexOf("function EMU_smartportDevice",mainStart);
+    vm.runInNewContext(mainSource.slice(mainStart,mainEnd)+
+        "\nthis.onAudioAttach=EMU_audio_onDeviceAttached;",f.host);
+    const sid={
+        audioDevice:true,audio:undefined,playing:false,
+        async init(action){
+            f.calls.push("sid:"+action);
+            if(action==="audio_ctx")this.audio={state:"running"};
+            if(action==="audio_on")this.playing=true;
+        }
+    };
+    assert.equal(f.host.onAudioAttach(sid),false,
+        "A deliberately muted emulator must stay muted on mount");
+    f.host._o.EMU_audio.trying=true;
+    assert.equal(f.host.onAudioAttach(sid),true,
+        "SID mounted while the RUN gesture unlock is in flight must be initialized");
+    await new Promise(resolve=>setTimeout(resolve,10));
+    assert.equal(sid.playing,true);
+    f.host.appleIntervalHandle=null;
+    const other={audioDevice:true,init:async()=>{}};
+    assert.equal(f.host.onAudioAttach(other),false,
+        "Pause must not turn on an attached audio device");
 });
 
 test("pscript round-trips Unicode and newlines using existing Deflate and Base64URL format", () => {
