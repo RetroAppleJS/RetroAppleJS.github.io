@@ -14,7 +14,7 @@
 </head>
 <body>
 <main class="app">
-  <header class="topbar"><h1>HGR Animation Studio</h1><a href="./ConvertHGR.html">ConvertHGR</a><button id="openBtn" type="button">Open Animation JSON…</button><button id="saveProject" type="button" disabled>Save Animation JSON…</button><button id="saveBinary" type="button" disabled>Save HGR Animation Binary…</button><input id="fileInput" type="file" accept=".json,application/json" hidden></header>
+  <header class="topbar"><h1>HGR Animation Studio</h1><a href="./ConvertHGR.html">ConvertHGR</a><button id="openBtn" type="button">Open Animation JSON…</button><button id="appendBtn" type="button" disabled>Append Animation JSON…</button><input id="appendFileInput" type="file" accept=".json,application/json" hidden><button id="saveProject" type="button" disabled>Save Animation JSON…</button><button id="saveBinary" type="button" disabled>Save HGR Animation Binary…</button><input id="fileInput" type="file" accept=".json,application/json" hidden></header>
   <section class="panel controls" aria-label="Animation controls">
     <div>
       <h2>Frame transition</h2>
@@ -85,12 +85,12 @@ function checkedBytes(values,length,label){
  }
  return bytes;
 }
-function parseAnimation(payload){
+function parseAnimation(payload,allowSingle=false){
  if(!payload||payload.type!==FORMAT||payload.schemaVersion!==1)throw new Error('Unsupported file format. Use Save RGB Animation JSON in ConvertHGR.');
  const target=payload.target;
  if(!target||target.width!==WIDTH||![160,192].includes(target.height))throw new Error('Target must be 280×160 or 280×192.');
  const height=target.height;
- if(!Array.isArray(payload.frames)||payload.frames.length<2)throw new Error('At least two selected frames are required.');
+ if(!Array.isArray(payload.frames)||payload.frames.length<(allowSingle?1:2))throw new Error(allowSingle?'At least one selected frame is required.':'At least two selected frames are required.');
  if(payload.selectedFrameCount!==undefined&&payload.selectedFrameCount!==payload.frames.length)throw new Error('Selected frame count does not match the frame array.');
  if(payload.hgrLayout&&(payload.hgrLayout.order!=='apple-ii-hgr-memory-page'||payload.hgrLayout.pageBytes!==PAGE_BYTES))throw new Error('Unsupported HGR memory layout.');
  let last=0;
@@ -241,6 +241,45 @@ function buildStudioProject(animation,settings,edits){
   transitions.push(entry);
  }
  return {schemaVersion:1,maskLayout:{...STUDIO_MASK_LAYOUT,rows:animation.height},settings:snapshot,transitions};
+}
+// Append clips without changing the existing frame IDs or internal transitions.
+// Imported edited masks are rebased onto the current project's settings,
+// keeping every previously saved included/excluded byte authoritative.
+function appendAnimation(base,incoming,settings,edits){
+ if(base.width!==incoming.width||base.height!==incoming.height)throw new Error('Append requires the same HGR target dimensions ('+base.width+'×'+base.height+').');
+ const first=base.frames.length,lastID=base.frames[first-1].frameNumber;
+ if(!Number.isSafeInteger(lastID+incoming.frames.length))throw new Error('Combined frame numbers exceed the safe integer range.');
+ const appended=incoming.frames.map((frame,i)=>({...frame,frameNumber:lastID+i+1,sourceFrameNumber:frame.sourceFrameNumber??frame.frameNumber}));
+ const frames=base.frames.concat(appended),mergedEdits=new Map();
+ // Existing linear transitions retain both manual overrides and undo history.
+ // The former closure (position=first) now describes a different pair.
+ for(const [position,edit] of edits)if(position>=1&&position<first)mergedEdits.set(position,edit);
+ if(incoming.studio){
+  for(let position=1;position<incoming.frames.length;position++){
+   const {previous,current}=transitionFrames(incoming,position);
+   const {byteMax}=buildDiffMap(previous.rgb,current.rgb,base.height);
+   const sourceAutomatic=automaticMaskFor(byteMax,base.height,incoming.studio.settings).automatic.mask;
+   const sourceOverrides=incoming.studio.edits.get(position)?.overrides;
+   const saved=applyManualMask(sourceAutomatic,sourceOverrides).mask;
+   const targetAutomatic=automaticMaskFor(byteMax,base.height,settings).automatic.mask;
+   const overrides=sourceOverrides?sourceOverrides.slice():new Int8Array(saved.length);
+   for(let i=0;i<saved.length;i++){
+    const reconstructed=overrides[i]===1?1:overrides[i]===-1?0:targetAutomatic[i];
+    if(reconstructed!==saved[i])overrides[i]=saved[i]?1:-1;
+   }
+   if(overrides.some(v=>v!==0))mergedEdits.set(first+position,{overrides,history:[]});
+  }
+ }
+ // The current project's original metadata remains intact; selectedFrameCount
+ // describes the combined sequence. Preserve the incoming clip's metadata and
+ // frame-ID mapping as provenance, including previous appends if present.
+ const entry={firstFrameIndex:first,frameCount:appended.length,sourceMetadata:incoming.metadata,
+  frameNumbers:incoming.frames.map(f=>f.frameNumber)};
+ const prior=Array.isArray(base.metadata.appendHistory)?base.metadata.appendHistory:[];
+ const metadata={...base.metadata,selectedFrameCount:frames.length,appendHistory:[...prior,entry]};
+ return {animation:{...base,frames,metadata,studio:null},edits:mergedEdits,bridgePosition:first,
+  discardedClosure:!!edits.get(first)?.overrides.some(v=>v!==0),
+  importedMasks:incoming.studio?incoming.frames.length-1:0};
 }
 function projectJSONParts(animation,settings,edits){
  const studio=buildStudioProject(animation,settings,edits);
@@ -500,7 +539,7 @@ function diffPreview(diff,mask,height,showMask){
   const ready=!!animation&&!loading;
   $('prevBtn').disabled=!ready||position<=1;
   $('nextBtn').disabled=!ready||position>=activeTransitionCount();
-  for(const id of ['frameSlider','threshold','byteMask','highlight','segmentsOnly','verticalGranularity','previewXYRaster','includeTool','excludeTool','brushSize','saveProject','loopAnimation','saveBinary','analyzeBinary'])$(id).disabled=!ready;
+  for(const id of ['frameSlider','threshold','byteMask','highlight','segmentsOnly','verticalGranularity','previewXYRaster','includeTool','excludeTool','brushSize','saveProject','loopAnimation','saveBinary','analyzeBinary','appendBtn'])$(id).disabled=!ready;
   const edits=currentEdits();
   $('undoMaskEdit').disabled=!ready||!edits?.history.length;
   $('resetMaskEdits').disabled=!ready||!edits?.overrides.some(v=>v!==0);
@@ -575,6 +614,10 @@ function diffPreview(diff,mask,height,showMask){
   putRGBA('diffCanvas',diffPreview(transition.diff,byteState.mask,animation.height,showMask));
   $('diffLegend').textContent=showMask?'White: included byte · Black: excluded byte':'Grayscale: 0 = identical; 255 = maximum RGB channel difference.';
  }
+ function updateFileInfo(){
+  const clips=Array.isArray(animation.metadata.appendHistory)?animation.metadata.appendHistory.length:0;
+  $('fileInfo').textContent=(animation.sourceName||projectFileName)+' — '+WIDTH+'×'+animation.height+' — '+animation.frames.length+' frames'+(clips?' ('+clips+' append'+(clips===1?'':'s')+')':'');
+ }
  function selectTransition(value){
   if(!animation||loading)return;
   finishStroke();hideBrushOutline();
@@ -602,10 +645,28 @@ function diffPreview(diff,mask,height,showMask){
    else $('loopAnimation').checked=false;
    for(const id of canvasIds){$(id).width=WIDTH;$(id).height=animation.height;}
    $('frameSlider').max=String(activeTransitionCount());
-   $('fileInfo').textContent=(animation.sourceName||file.name)+' — '+WIDTH+'×'+animation.height+' — '+animation.frames.length+' frames';
+   updateFileInfo();
    selectTransition(next.studio?.settings.transitionIndex??1);
    status('Loaded '+animation.frames.length+' frames; '+activeTransitionCount()+' transitions.'+(next.studio?' Saved masks and project settings restored.':''));
   }catch(error){if(token!==loadToken)return;loading=false;status('Unable to load animation: '+error.message,true);controls();}
+ }
+ async function appendFile(file){
+  if(!file||!animation||loading)return;
+  finishStroke();hideBrushOutline();
+  const token=++loadToken;loading=true;controls();status('Appending '+file.name+'…');
+  try{
+   const text=await file.text();if(token!==loadToken)return;
+   const incoming=parseAnimation(JSON.parse(text),true);
+   const result=appendAnimation(animation,incoming,studioSettings(),manualEdits);
+   animation=result.animation;manualEdits=result.edits;loading=false;
+   updateFileInfo();
+   selectTransition(result.bridgePosition);
+   let message='Appended '+incoming.frames.length+' frame'+(incoming.frames.length===1?'':'s')+'; '+animation.frames.length+' total, '+activeTransitionCount()+' transitions. Join selected for review.';
+   if(result.importedMasks)message+=' Restored '+result.importedMasks+' imported internal masks.';
+   if(loopEnabled())message+=' New loop closure recalculated.';
+   if(result.discardedClosure)message+=' Previous loop-closure edits discarded because the last frame changed.';
+   status(message);
+  }catch(error){if(token!==loadToken)return;loading=false;status('Unable to append animation: '+error.message,true);controls();}
  }
  function displayBinaryReport(result){
   const n=result.records.length,delta=result.bytes-HGRA_HEADER_BYTES-PAGE_BYTES;
@@ -740,6 +801,8 @@ function diffPreview(diff,mask,height,showMask){
  $('saveBinary').onclick=()=>analyzeOrSaveBinary(true);$('analyzeBinary').onclick=()=>analyzeOrSaveBinary(false);
  $('openBtn').onclick=()=>{$('fileInput').value='';$('fileInput').click();};
  $('fileInput').onchange=e=>loadFile(e.target.files[0]);
+ $('appendBtn').onclick=()=>{$('appendFileInput').value='';$('appendFileInput').click();};
+ $('appendFileInput').onchange=e=>appendFile(e.target.files[0]);
  $('prevBtn').onclick=()=>selectTransition(position-1);$('nextBtn').onclick=()=>selectTransition(position+1);
  $('frameSlider').oninput=e=>selectTransition(Number(e.target.value));
  $('threshold').oninput=renderThreshold;$('highlight').onchange=renderHgrPreview;$('segmentsOnly').onchange=renderHgrPreview;$('byteMask').onchange=renderDiff;
