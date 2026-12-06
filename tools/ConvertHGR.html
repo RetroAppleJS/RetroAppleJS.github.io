@@ -1305,7 +1305,9 @@ function startRGBDiffExport(){
     job.position++;
     $('diffMapExportStatus').textContent='Processed '+job.position+' / '+sequence.frames.length+' frames…';
     if(job.position===sequence.frames.length){
-     job.parts.push('],"transitions":[',...job.transitions,']}\n');
+     job.parts.push('],"transitions":[');
+     for(const part of job.transitions)job.parts.push(part);
+     job.parts.push(']}\n');
      const blob=new Blob(job.parts,{type:'application/json'});
      downloadBlob(blob,job.fileName,'application/json');
      finishRGBDiffExport(job,'Exported '+job.position+' RGB frames and '+(job.position-1)+' diff maps: '+job.fileName);
