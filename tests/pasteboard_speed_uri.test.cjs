@@ -189,6 +189,91 @@ test("Ctrl/Cmd+Enter uses the same immediate audio unlock and works if unavailab
     f.api.stop();
 });
 
+// Exercise the real audio-unlock implementation with running AudioContexts,
+// which can nevertheless belong to a muted Apple II speaker.
+function liveAudioFixture({muted=true,enabled=false,paused=false}={}) {
+    const calls=[];
+    let soundState=muted ? "fa-volume-mute" : "fa-volume-up";
+    const speaker={
+        audio:{state:"running"},
+        enabled,
+        async init(action){
+            calls.push("speaker:"+action);
+            if(action==="audio_on")this.enabled=true;
+            if(action==="audio_off")this.enabled=false;
+            return true;
+        }
+    };
+    const disk={
+        audio:{state:"running"},
+        async init(action){calls.push("disk:"+action);return true;}
+    };
+    const host={
+        _o:{EMU_audio:{unlocked:true,trying:false,prepared:true}},
+        appleIntervalHandle:paused?null:{},
+        EMU_attachedAudioDevices:()=>[],
+        EMU_diskIIObjects:()=>[disk],
+        EMU_audio_prepare:async()=>{calls.push("prepare");return true;},
+        oEMU:{component:{IO:{AppleSpeaker:speaker}}},
+        oCOM:{POPUP:{get_state:()=>soundState}},
+        oEMUI:{
+            muteBtn({override}){
+                assert.equal(override,true);
+                soundState="fa-volume-up";
+                calls.push("UI:unmute");
+            }
+        },
+        console:{warn:message=>calls.push("warn:"+message)}
+    };
+    const begin=mainSource.indexOf("async function EMU_audio_try_unlock");
+    const end=mainSource.indexOf("function loadDisk_fromBuffer",begin);
+    assert.ok(begin>0 && end>begin);
+    vm.runInNewContext(mainSource.slice(begin,end)+
+        "\nthis.tryUnlock=EMU_audio_try_unlock;"+
+        "\nthis.gestureUnlock=EMU_audio_event_unlock;",host);
+    return {
+        host,calls,speaker,
+        get soundState(){return soundState;},
+        tryUnlock:host.tryUnlock,
+        gestureUnlock:host.gestureUnlock
+    };
+}
+
+test("Pasteboard RUN's audio gesture unmutes an already-running speaker and its UI", async()=>{
+    const f=liveAudioFixture();
+    assert.equal(await f.tryUnlock(true),true);
+    assert.equal(f.soundState,"fa-volume-up");
+    assert.equal(f.speaker.enabled,true);
+    assert.ok(f.calls.includes("UI:unmute"));
+    assert.ok(f.calls.includes("speaker:audio_on"));
+    assert.ok(f.calls.includes("disk:audio_on"));
+
+    // Repeated RUN gestures must not reinitialize audio when all is ready.
+    const count=f.calls.length;
+    assert.equal(await f.tryUnlock(true),true);
+    assert.equal(f.calls.length,count);
+});
+
+test("Even if speaker is already enabled, RUN restores a muted sound-button preference",async()=>{
+    const f=liveAudioFixture({enabled:true,muted:true});
+    assert.equal(await f.tryUnlock(true),true);
+    assert.equal(f.soundState,"fa-volume-up");
+    assert.ok(f.calls.includes("UI:unmute"));
+});
+
+test("Audio unlock preserves existing no-force and paused-mode mute guards",async()=>{
+    const keepMuted=liveAudioFixture();
+    assert.equal(await keepMuted.tryUnlock(false),true);
+    assert.equal(keepMuted.soundState,"fa-volume-mute");
+    assert.equal(keepMuted.speaker.enabled,false);
+    assert.deepEqual(keepMuted.calls,[]);
+
+    const paused=liveAudioFixture({paused:true});
+    assert.equal(await paused.tryUnlock(true),false);
+    assert.equal(paused.soundState,"fa-volume-mute");
+    assert.deepEqual(paused.calls,[]);
+});
+
 test("pscript round-trips Unicode and newlines using existing Deflate and Base64URL format", () => {
     const fixture=hostFixture();
     const source='// Café ☕\nconsole.log("Добрый день");\nawait apple.wait(123);\n';
