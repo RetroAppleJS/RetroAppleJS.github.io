@@ -29,7 +29,8 @@ test("Disk II has a complete, self-contained embedded offline catalog", () => {
         "disks/Apple DOS 3.3.dsk",
         "disks/BLANK_DOS.DSK",
         "disks/BLANK_PRONTODOS.dsk",
-        "disks/ProDOS 8.dsk"
+        "disks/ProDOS 8.dsk",
+        "disks/Audio/SID.dsk"
     ];
     assert.deepEqual(Object.keys(records).sort(), expected.slice().sort());
     for(const diskPath of expected) {
@@ -45,7 +46,7 @@ test("Disk II has a complete, self-contained embedded offline catalog", () => {
         const onDisk = fs.readFileSync(path.join(ROOT, diskPath));
         assert.equal(onDisk.length, 143360, diskPath);
         assert.equal(uncompressed.length, 143360, diskPath);
-        if(diskPath==="disks/ProDOS 8.dsk")
+        if(diskPath==="disks/ProDOS 8.dsk" || diskPath==="disks/Audio/SID.dsk")
             assert.equal(Buffer.compare(uncompressed, onDisk), 0,
                 diskPath + " must match its canonical repository disk byte-for-byte");
     }
