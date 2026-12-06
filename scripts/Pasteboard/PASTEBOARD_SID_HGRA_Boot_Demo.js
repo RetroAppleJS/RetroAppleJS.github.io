@@ -75,11 +75,30 @@ function setThreeJS() {
         throw new Error("Cannot select the threejs screen renderer.");
 }
 
-async function mountDisk(apple) {
+function ensureDiskII() {
     const io = ioBus();
-    const diskII = io.SLOT2obj(7); // Physical PR#6.
-    if (diskII?.id?.PCODE !== "DISKII")
-        throw new Error("A DISKII controller is required in physical PR#6.");
+    const slot = io.slots[7]; // Physical PR#6.
+    if (!slot) throw new Error("PR#6 is not available.");
+    if (slot.peripheral?.id?.PCODE === "DISKII") return;
+
+    if (slot.peripheral && (slot.lock || !io.unmount(7)))
+        throw new Error("Cannot replace the peripheral occupying PR#6.");
+    const info = io.scanPeripheralContainers?.().DISKII;
+    const config = typeof _CFG_PSLOT !== "undefined" ? _CFG_PSLOT.DISKII : null;
+    if (!info || !config)
+        throw new Error("DISKII peripheral is unavailable on this Apple II model.");
+    const result = io.mount(config, info, 7);
+    if (!result?.pObj)
+        throw new Error("DISKII could not be mounted in PR#6.");
+    Object.assign(slot, result.sInfo);
+    slot.peripheral = result.pObj;
+    const model = typeof EMU_system_get === "function" ? EMU_system_get() : "A2P";
+    io.provisionPeripheral(result.pObj, model);
+    if (typeof result.pObj.restart === "function") result.pObj.restart();
+}
+
+async function mountDisk(apple) {
+    ensureDiskII();
 
     // The built-in API handles only embedded offline images. SID.dsk is
     // normally a repository file; fetch it and use the standard loader.
