@@ -25,8 +25,9 @@
       <h2>RGB difference threshold</h2>
       <div class="slider"><label for="threshold">Threshold</label><input id="threshold" type="range" min="0" max="255" value="16" step="1" disabled><output id="thresholdValue" for="threshold">16</output></div>
       <div class="small">A byte is changing when any of its seven pixels has an RGB channel difference greater than the threshold.</div>
-      <div class="row"><label for="verticalGranularity">Vertical granularity</label><select id="verticalGranularity" disabled><option value="1">1 scanline</option><option value="2">2 scanlines</option><option value="4" selected>4 scanlines</option><option value="8">8 scanlines</option></select></div>
-      <div class="small">Automatic selection uses the intersections of the active horizontal byte columns and vertical groups. Manual edits override this selection.</div>
+      <div class="row"><label for="verticalGranularity">Vertical granularity</label><select id="verticalGranularity" disabled><option value="1" selected>1 scanline</option><option value="2">2 scanlines</option><option value="4">4 scanlines</option><option value="8">8 scanlines</option></select></div>
+      <div class="row"><label class="small"><input id="previewXYRaster" type="checkbox" disabled> Preview X/Y intersection mask</label></div>
+      <div class="small">Normally only the local 7 × N pixel segments containing threshold changes are selected. At 1 scanline this is the original byte-exact mask. The optional X/Y preview shows the larger region described by independent column and row bitmaps. Manual edits override either view.</div>
       <div id="rasterInfo" class="small rasterInfo">—</div>
       <div class="stats">
         <div class="stat"><strong id="changedCount">—</strong><span>Included bytes</span></div>
@@ -53,7 +54,7 @@
       <div id="inspector" class="inspector">Move over either map to inspect a seven-pixel byte group.</div>
     </section>
   </div>
-  <p class="hint">Transitions compare consecutive selected frames, in the order stored in the JSON file. Manual edits are stored separately per transition for the current session, survive threshold and granularity changes, and take priority over automatic raster intersections. The first frame is the initial reference; no last-to-first transition or sprite serialization is performed.</p>
+  <p class="hint">Transitions compare consecutive selected frames, in the order stored in the JSON file. Manual edits are stored separately per transition for the current session, survive threshold and granularity changes, and take priority over the automatic selection. The first frame is the initial reference; no last-to-first transition or sprite serialization is performed.</p>
 </main>
 <script>
 'use strict';
@@ -110,6 +111,22 @@ function thresholdByteMap(byteMax,threshold){
  const mask=new Uint8Array(byteMax.length);let changed=0;
  for(let i=0;i<byteMax.length;i++)if(byteMax[i]>threshold){mask[i]=1;changed++;}
  return {mask,changed,unchanged:mask.length-changed};
+}
+// Expand threshold candidates vertically within their own HGR byte column.
+// No unrelated column/row intersections are introduced.
+function groupLocalMask(candidate,height,granularity){
+ if(![1,2,4,8].includes(granularity)||candidate.length!==BYTES_PER_ROW*height)throw new Error('Invalid raster dimensions.');
+ const mask=new Uint8Array(candidate.length);
+ let changed=0;
+ for(let y=0;y<height;y+=granularity){
+  const end=Math.min(height,y+granularity);
+  for(let b=0;b<BYTES_PER_ROW;b++){
+   let active=false;
+   for(let row=y;row<end;row++)if(candidate[row*BYTES_PER_ROW+b]){active=true;break;}
+   if(active)for(let row=y;row<end;row++){mask[row*BYTES_PER_ROW+b]=1;changed++;}
+  }
+ }
+ return {mask,changed};
 }
 // Project byte-level threshold candidates onto independent X/Y masks.
 // Manual byte overrides are applied after projection so exclusions cannot
@@ -219,7 +236,7 @@ function diffPreview(diff,mask,height,showMask){
   const ready=!!animation&&!loading;
   $('prevBtn').disabled=!ready||position<=1;
   $('nextBtn').disabled=!ready||position>=animation.frames.length-1;
-  for(const id of ['frameSlider','threshold','byteMask','highlight','verticalGranularity','includeTool','excludeTool'])$(id).disabled=!ready;
+  for(const id of ['frameSlider','threshold','byteMask','highlight','verticalGranularity','previewXYRaster','includeTool','excludeTool'])$(id).disabled=!ready;
   const edits=currentEdits();
   $('undoMaskEdit').disabled=!ready||!edits?.history.length;
   $('resetMaskEdits').disabled=!ready||!edits?.overrides.some(v=>v!==0);
@@ -240,10 +257,14 @@ function diffPreview(diff,mask,height,showMask){
   $('thresholdValue').textContent=$('threshold').value;
   if(!transition)return;
   const candidate=thresholdByteMap(transition.byteMax,Number($('threshold').value));
+  const local=groupLocalMask(candidate.mask,animation.height,granularity());
   const projection=projectRasterMask(candidate.mask,animation.height,granularity());
-  byteState={...applyManualMask(projection.mask,currentEdits()?.overrides),projection};
-  $('rasterInfo').textContent='Automatic raster: '+projection.columns.reduce((a,b)=>a+b,0)+' active columns × '+projection.rows.reduce((a,b)=>a+b,0)+' active groups · '+projection.headerBytes+' B X/Y mask · '+projection.changed.toLocaleString('en-US')+' projected bytes ('+candidate.changed.toLocaleString('en-US')+' threshold candidates).';
-  $('maskEditInfo').textContent=(paintMode===1?'Include tool: ':paintMode===-1?'Exclude tool: ':'Select a tool, then ')+'click or drag on the HGR image. '+byteState.includes+' forced-in, '+byteState.excludes+' forced-out bytes.'+(byteState.exceptions?' '+byteState.exceptions+' exceptions to the automatic raster.':'');
+  const previewXY=$('previewXYRaster').checked;
+  const automatic=previewXY?projection:local;
+  byteState={...applyManualMask(automatic.mask,currentEdits()?.overrides),projection};
+  $('rasterInfo').textContent=(previewXY?'X/Y preview: ':'Local mask: ')+automatic.changed.toLocaleString('en-US')+' automatic bytes ('+candidate.changed.toLocaleString('en-US')+' threshold candidates). X/Y estimate: '+projection.headerBytes+' B header + '+projection.changed.toLocaleString('en-US')+' data bytes, '+(projection.changed-local.changed).toLocaleString('en-US')+' extra bytes versus local mask.';
+
+  $('maskEditInfo').textContent=(paintMode===1?'Include tool: ':paintMode===-1?'Exclude tool: ':'Select a tool, then ')+'click or drag on the HGR image. '+byteState.includes+' forced-in, '+byteState.excludes+' forced-out bytes.'+(byteState.exceptions?' '+byteState.exceptions+' exceptions to the automatic mask.':'');
   controls();
   const {mask,changed,unchanged}=byteState,percent=100*changed/mask.length;
   $('changedCount').textContent=changed.toLocaleString('en-US');
@@ -348,6 +369,7 @@ function diffPreview(diff,mask,height,showMask){
  $('includeTool').onclick=()=>setPaintMode(1);$('excludeTool').onclick=()=>setPaintMode(-1);
  $('undoMaskEdit').onclick=undoMaskEdit;$('resetMaskEdits').onclick=resetMaskEdits;
  $('verticalGranularity').onchange=()=>{finishStroke();renderThreshold();};
+ $('previewXYRaster').onchange=()=>{finishStroke();renderThreshold();};
  $('openBtn').onclick=()=>{$('fileInput').value='';$('fileInput').click();};
  $('fileInput').onchange=e=>loadFile(e.target.files[0]);
  $('prevBtn').onclick=()=>selectTransition(position-1);$('nextBtn').onclick=()=>selectTransition(position+1);
