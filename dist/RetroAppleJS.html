@@ -14029,8 +14029,14 @@ else if(g.addEventListener)g.addEventListener('load',init);
         if (!button) return false;
         button.setAttribute("aria-pressed", "false");
         if (g.addEventListener) g.addEventListener("resize", position);
-        // Import only; never execute JavaScript automatically from a URL.
-        importScriptFromURI();
+        // A ?pscript= URI can be processed while window.onload is still
+        // dispatching callbacks. EMU_init() creates cpuDbg_popup later in that
+        // same load event, so the shared companion layout has no anchor yet.
+        // Defer the URL import/open until the onload stack has finished.
+        // This avoids showing the absolutely positioned IDE at the bottom of
+        // the document with no left/top coordinates.
+        if (g.setTimeout) g.setTimeout(importScriptFromURI, 0);
+        else importScriptFromURI();
         return true;
     }
     g.EMU_PASTEBOARD_SCRIPT = {
