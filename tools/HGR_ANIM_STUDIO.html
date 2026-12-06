@@ -20,6 +20,7 @@
       <div id="fileInfo" class="small fileInfo">Load the RGB Animation JSON exported by ConvertHGR.</div>
       <div class="row"><button id="prevBtn" type="button" aria-label="Previous transition" disabled>←</button><button id="nextBtn" type="button" aria-label="Next transition" disabled>→</button><span id="transitionLabel" class="transitionLabel">—</span></div>
       <div class="slider"><label for="frameSlider">Transition</label><input id="frameSlider" type="range" min="1" max="1" value="1" step="1" disabled><output id="framePosition" for="frameSlider">—</output></div>
+      <div class="row"><label class="small"><input id="loopAnimation" type="checkbox" disabled> Loop animation (last → first)</label></div>
       <div id="status" role="status" aria-live="polite" class="status small">Open a file to begin. All processing is local.</div>
     </div>
     <div>
@@ -57,7 +58,7 @@
       <div id="inspector" class="inspector">Move over either map to inspect a seven-pixel byte group.</div>
     </section>
   </div>
-  <p class="hint">Transitions compare consecutive selected frames, in the order stored in the JSON file. Manual edits are stored separately per transition, survive threshold and granularity changes, and take priority over the automatic selection. Save Animation JSON preserves all final change masks, manual edits and project settings. The first frame is the initial reference; no last-to-first transition or sprite serialization is performed.</p>
+  <p class="hint">Transitions compare consecutive selected frames, in the order stored in the JSON file. Manual edits are stored separately per transition, survive threshold and granularity changes, and take priority over the automatic selection. Save Animation JSON preserves all final change masks, manual edits and project settings. The first frame is the initial reference. Enable Loop animation to include and edit the last-to-first transition. No sprite serialization is performed.</p>
 </main>
 <script>
 'use strict';
@@ -169,14 +170,19 @@ function automaticMaskFor(byteMax,height,settings){
  const projection=projectRasterMask(candidate.mask,height,settings.verticalGranularity);
  return {candidate,local,projection,automatic:settings.previewXYRaster?projection:local};
 }
+function transitionCount(frameCount,loop){return frameCount-(loop?0:1);}
+function transitionFrames(animation,position){
+ const count=animation.frames.length;
+ return {previous:animation.frames[position-1],current:animation.frames[position%count]};
+}
 function readStudioSettings(settings,frameCount){
  if(!settings||typeof settings!=='object')throw new Error('Missing Animation Studio settings.');
- const {threshold,verticalGranularity,previewXYRaster,brushSize,viewMode,showByteMask,transitionIndex}=settings;
+ const {threshold,verticalGranularity,previewXYRaster,brushSize,viewMode,showByteMask,transitionIndex,loopAnimation=false}=settings;
  if(!Number.isInteger(threshold)||threshold<0||threshold>255||![1,2,4,8].includes(verticalGranularity)||
     typeof previewXYRaster!=='boolean'||!Number.isInteger(brushSize)||brushSize<1||brushSize>20||
     !['highlight','segments'].includes(viewMode)||typeof showByteMask!=='boolean'||
-    !Number.isInteger(transitionIndex)||transitionIndex<1||transitionIndex>=frameCount)throw new Error('Invalid Animation Studio settings.');
- return {threshold,verticalGranularity,previewXYRaster,brushSize,viewMode,showByteMask,transitionIndex};
+    typeof loopAnimation!=='boolean'||!Number.isInteger(transitionIndex)||transitionIndex<1||transitionIndex>transitionCount(frameCount,loopAnimation))throw new Error('Invalid Animation Studio settings.');
+ return {threshold,verticalGranularity,previewXYRaster,brushSize,viewMode,showByteMask,transitionIndex,loopAnimation};
 }
 function parseStudioProject(studio,animation){
  if(!studio||studio.schemaVersion!==1)throw new Error('Unsupported Animation Studio project version.');
@@ -184,10 +190,11 @@ function parseStudioProject(studio,animation){
  if(!layout||layout.order!==STUDIO_MASK_LAYOUT.order||layout.columns!==BYTES_PER_ROW||layout.rows!==animation.height||
     layout.valuesPerHgrByte!==1||layout.encoding!==STUDIO_MASK_LAYOUT.encoding)throw new Error('Unsupported change mask layout.');
  const settings=readStudioSettings(studio.settings,animation.frames.length);
- if(!Array.isArray(studio.transitions)||studio.transitions.length!==animation.frames.length-1)throw new Error('Change masks must cover every selected frame transition.');
+ const count=transitionCount(animation.frames.length,settings.loopAnimation);
+ if(!Array.isArray(studio.transitions)||studio.transitions.length!==count)throw new Error('Change masks must cover every selected frame transition.');
  const edits=new Map(),length=BYTES_PER_ROW*animation.height;
- for(let position=1;position<animation.frames.length;position++){
-  const t=studio.transitions[position-1],prev=animation.frames[position-1],cur=animation.frames[position];
+ for(let position=1;position<=count;position++){
+  const t=studio.transitions[position-1],{previous:prev,current:cur}=transitionFrames(animation,position);
   if(!t||t.fromFrame!==prev.frameNumber||t.toFrame!==cur.frameNumber)throw new Error('Change mask frame numbers do not match transition '+position+'.');
   const label='Transition '+prev.frameNumber+' → '+cur.frameNumber;
   const mask=checkedBytes(t.changeMask,length,label+' change mask');
@@ -216,8 +223,8 @@ function parseStudioProject(studio,animation){
 function buildStudioProject(animation,settings,edits){
  const snapshot=readStudioSettings(settings,animation.frames.length);
  const transitions=[];
- for(let position=1;position<animation.frames.length;position++){
-  const prev=animation.frames[position-1],cur=animation.frames[position];
+ for(let position=1;position<=transitionCount(animation.frames.length,snapshot.loopAnimation);position++){
+  const {previous:prev,current:cur}=transitionFrames(animation,position);
   const {byteMax}=buildDiffMap(prev.rgb,cur.rgb,animation.height);
   const {automatic}=automaticMaskFor(byteMax,animation.height,snapshot);
   const overrides=edits.get(position)?.overrides;
@@ -330,6 +337,8 @@ function diffPreview(diff,mask,height,showMask){
  let animation=null,position=1,transition=null,byteState=null,loadToken=0,loading=false;
  let manualEdits=new Map(),paintMode=0,stroke=null,projectFileName='';
  const granularity=()=>Number($('verticalGranularity').value);
+ const loopEnabled=()=>$('loopAnimation').checked;
+ const activeTransitionCount=()=>animation?transitionCount(animation.frames.length,loopEnabled()):0;
  const brushSize=()=>Math.max(1,Math.min(20,Number($('brushSize').value)||1));
  function currentEdits(create=false){
   if(!manualEdits.has(position)&&create)manualEdits.set(position,{overrides:new Int8Array(BYTES_PER_ROW*animation.height),history:[]});
@@ -340,8 +349,8 @@ function diffPreview(diff,mask,height,showMask){
  function controls(){
   const ready=!!animation&&!loading;
   $('prevBtn').disabled=!ready||position<=1;
-  $('nextBtn').disabled=!ready||position>=animation.frames.length-1;
-  for(const id of ['frameSlider','threshold','byteMask','highlight','segmentsOnly','verticalGranularity','previewXYRaster','includeTool','excludeTool','brushSize','saveProject'])$(id).disabled=!ready;
+  $('nextBtn').disabled=!ready||position>=activeTransitionCount();
+  for(const id of ['frameSlider','threshold','byteMask','highlight','segmentsOnly','verticalGranularity','previewXYRaster','includeTool','excludeTool','brushSize','saveProject','loopAnimation'])$(id).disabled=!ready;
   const edits=currentEdits();
   $('undoMaskEdit').disabled=!ready||!edits?.history.length;
   $('resetMaskEdits').disabled=!ready||!edits?.overrides.some(v=>v!==0);
@@ -362,7 +371,7 @@ function diffPreview(diff,mask,height,showMask){
  }
  function studioSettings(){
   return {threshold:Number($('threshold').value),verticalGranularity:granularity(),previewXYRaster:$('previewXYRaster').checked,
-   brushSize:brushSize(),viewMode:$('segmentsOnly').checked?'segments':'highlight',showByteMask:$('byteMask').checked,transitionIndex:position};
+   brushSize:brushSize(),viewMode:$('segmentsOnly').checked?'segments':'highlight',showByteMask:$('byteMask').checked,transitionIndex:position,loopAnimation:loopEnabled()};
  }
  function restoreStudioSettings(settings){
   $('threshold').value=String(settings.threshold);
@@ -372,6 +381,7 @@ function diffPreview(diff,mask,height,showMask){
   $('segmentsOnly').checked=settings.viewMode==='segments';
   $('highlight').checked=settings.viewMode==='highlight';
   $('byteMask').checked=settings.showByteMask;
+  $('loopAnimation').checked=settings.loopAnimation;
  }
  function renderThreshold(){
   $('thresholdValue').textContent=$('threshold').value;
@@ -412,12 +422,13 @@ function diffPreview(diff,mask,height,showMask){
  function selectTransition(value){
   if(!animation||loading)return;
   finishStroke();hideBrushOutline();
-  position=Math.max(1,Math.min(animation.frames.length-1,Math.trunc(value)));
-  const previous=animation.frames[position-1],current=animation.frames[position];
+  position=Math.max(1,Math.min(activeTransitionCount(),Math.trunc(value)));
+  const {previous,current}=transitionFrames(animation,position);
   transition={...buildDiffMap(previous.rgb,current.rgb,animation.height),rendered:decodeHgrPage(current.hgr,animation.height),previous,current};
   $('frameSlider').value=String(position);
-  $('framePosition').textContent=position+'/'+(animation.frames.length-1);
-  $('transitionLabel').textContent='Frame '+previous.frameNumber+' → '+current.frameNumber;
+  $('frameSlider').max=String(activeTransitionCount());
+  $('framePosition').textContent=position+'/'+activeTransitionCount();
+  $('transitionLabel').textContent='Frame '+previous.frameNumber+' → '+current.frameNumber+(position===animation.frames.length?' (loop closure)':'');
   $('previousHeading').textContent='Previous RGB — frame '+previous.frameNumber;
   $('currentHeading').textContent='Current RGB — frame '+current.frameNumber;
   putRGB('previousCanvas',previous.rgb);putRGB('currentCanvas',current.rgb);
@@ -432,11 +443,12 @@ function diffPreview(diff,mask,height,showMask){
    const next=parseAnimation(JSON.parse(text));
    animation=next;manualEdits=next.studio?.edits??new Map();paintMode=0;loading=false;projectFileName=file.name;
    if(next.studio)restoreStudioSettings(next.studio.settings);
+   else $('loopAnimation').checked=false;
    for(const id of canvasIds){$(id).width=WIDTH;$(id).height=animation.height;}
-   $('frameSlider').max=String(animation.frames.length-1);
+   $('frameSlider').max=String(activeTransitionCount());
    $('fileInfo').textContent=(animation.sourceName||file.name)+' — '+WIDTH+'×'+animation.height+' — '+animation.frames.length+' frames';
    selectTransition(next.studio?.settings.transitionIndex??1);
-   status('Loaded '+animation.frames.length+' frames; '+(animation.frames.length-1)+' transitions.'+(next.studio?' Saved masks and project settings restored.':''));
+   status('Loaded '+animation.frames.length+' frames; '+activeTransitionCount()+' transitions.'+(next.studio?' Saved masks and project settings restored.':''));
   }catch(error){if(token!==loadToken)return;loading=false;status('Unable to load animation: '+error.message,true);controls();}
  }
  function saveProject(){
@@ -449,7 +461,7 @@ function diffPreview(diff,mask,height,showMask){
    const a=document.createElement('a');a.href=url;a.download=name;
    document.body.appendChild(a);a.click();a.remove();
    setTimeout(()=>URL.revokeObjectURL(url),1000);
-   status('Saved '+name+' with '+(animation.frames.length-1)+' change masks.');
+   status('Saved '+name+' with '+activeTransitionCount()+' change masks.'+(loopEnabled()?' Including loop closure.':''));
   }catch(error){status('Unable to save animation: '+error.message,true);}
  }
  function canvasPoint(event){
@@ -529,6 +541,7 @@ function diffPreview(diff,mask,height,showMask){
  $('verticalGranularity').onchange=()=>{finishStroke();hideBrushOutline();renderThreshold();};
  $('brushSize').oninput=()=>{finishStroke();hideBrushOutline();$('brushSizeValue').textContent=String(brushSize());};
  $('previewXYRaster').onchange=()=>{finishStroke();renderThreshold();};
+ $('loopAnimation').onchange=()=>{finishStroke();hideBrushOutline();selectTransition(position);};
  $('saveProject').onclick=saveProject;
  $('openBtn').onclick=()=>{$('fileInput').value='';$('fileInput').click();};
  $('fileInput').onchange=e=>loadFile(e.target.files[0]);
