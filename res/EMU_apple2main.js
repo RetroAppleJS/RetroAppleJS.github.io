@@ -199,6 +199,73 @@ function EMU_attachedAudioDevices()
     return devices;
 }
 
+// A running AudioContext is not proof of audible SID/Mockingboard playback.
+// Their own audio_on flag can remain false if the card was attached after
+// the last global audio-unlock gesture.
+function EMU_audio_deviceNeedsOn(device)
+{
+    if(!device.audio || device.audio.state!=="running") return true;
+    var stats=null;
+    try
+    {
+        if(typeof(device.getAudioStats)==="function")
+            stats=device.getAudioStats();
+        else if(typeof(device.getStats)==="function")
+            stats=device.getStats();
+    }
+    catch(e) { return true; }
+    return !!(stats && stats.playbackEnabled===false);
+}
+
+// Dynamically mounted SID/Mockingboard devices can appear AFTER Pasteboard
+// RUN has already unlocked the AppleSpeaker and Disk II. Synchronize just
+// the new endpoint; do not require a second sound-button click.
+// Call immediately after attaching, so audio_ctx begins as early as possible.
+// A muted/paused emulator must not activate newly mounted audio hardware.
+var EMU_audio_attaching=new WeakSet();
+function EMU_audio_onDeviceAttached(device)
+{
+    if(!device || device.audioDevice!==true ||
+       typeof(device.init)!=="function" ||
+       appleIntervalHandle==null || !_o.EMU_audio ||
+       (!_o.EMU_audio.unlocked && !_o.EMU_audio.trying))
+        return false;
+
+    var muted=oCOM && oCOM.POPUP &&
+        typeof(oCOM.POPUP.get_state)==="function" &&
+        oCOM.POPUP.get_state("mutebutton")==="fa-volume-mute";
+    if(muted && !_o.EMU_audio.trying) return false;
+    if(EMU_audio_attaching.has(device) || !EMU_audio_deviceNeedsOn(device))
+        return false;
+    EMU_audio_attaching.add(device);
+
+    // init("audio_ctx") starts synchronously, before the returned Promise
+    // resumes; SIDAudio creates its WebAudio context here.
+    var prepare;
+    try { prepare=device.init("audio_ctx"); }
+    catch(e)
+    {
+        EMU_audio_attaching.delete(device);
+        console.warn("Audio device attach initialization failed",e);
+        return false;
+    }
+    Promise.resolve(prepare).then(function()
+    {
+        // Respect a pause or manual mute that occurred during preparation.
+        if(appleIntervalHandle==null ||
+           (oCOM && oCOM.POPUP &&
+            typeof(oCOM.POPUP.get_state)==="function" &&
+            oCOM.POPUP.get_state("mutebutton")==="fa-volume-mute" &&
+            !_o.EMU_audio.trying))
+            return;
+        return device.init("audio_on");
+    }).catch(function(e)
+    {
+        console.warn("Attached audio device could not be enabled",e);
+    }).finally(function() { EMU_audio_attaching.delete(device); });
+    return true;
+}
+
 function EMU_smartportDevice(slotN,unit,deviceID)
 {
     if(typeof(apple2plus)!="object" || !apple2plus) return null;
@@ -1961,16 +2028,7 @@ async function EMU_audio_try_unlock(forceButtonState)
     // valid AudioContext object while playbackEnabled is false.
     // Without this check the early return makes the sound button report
     // success while audio cannot be resumed (often until a browser restart).
-    var pendingAudioDevice = EMU_attachedAudioDevices().some(function(audioDevice)
-    {
-        if (!audioDevice.audio || audioDevice.audio.state !== "running") return true;
-        if (typeof(audioDevice.getStats)==="function")
-        {
-            var status=audioDevice.getStats();
-            if(status && status.playbackEnabled===false) return true;
-        }
-        return false;
-    });
+    var pendingAudioDevice = EMU_attachedAudioDevices().some(EMU_audio_deviceNeedsOn);
     var speakerReady=!!(oEMU.component.IO.AppleSpeaker.audio &&
         oEMU.component.IO.AppleSpeaker.audio.state==="running");
     var disksReady=EMU_diskIIObjects().every(function(disk2)
