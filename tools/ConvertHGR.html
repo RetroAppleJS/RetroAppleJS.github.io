@@ -25,8 +25,8 @@
 .gifFrameNav .small{white-space:nowrap;font-variant-numeric:tabular-nums}
 .cropTarget{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}
 .cropTarget button[aria-pressed="true"]{border-color:var(--accent);background:#263443}
-#diffMapExportRow[hidden],#cancelDiffMapExport[hidden]{display:none}
-#diffMapExportStatus{flex:1;min-width:120px;overflow-wrap:anywhere}
+#animationExportRow[hidden],#cancelAnimationExport[hidden]{display:none}
+#animationExportStatus{flex:1;min-width:120px;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -110,7 +110,7 @@
       <div class="canvasWrap" id="outputWrap"><canvas id="outputCanvas" width="280" height="192"></canvas></div>
       <dl class="inspector"><dt>X/Y</dt><dd id="ixy">—</dd><dt>Processed RGB</dt><dd id="irgb">—</dd><dt>Palette</dt><dd id="ipal">—</dd><dt>Byte</dt><dd id="ibyte">—</dd><dt>Phase</dt><dd id="iphase">—</dd><dt>HGR offset</dt><dd id="ioffset">—</dd></dl>
       <div class="row"><button id="savePng" disabled>Save PNG…</button><button id="saveHgr" disabled>Save HGR…</button><button id="saveSettings">Save Settings JSON…</button><button id="loadSettings">Load Settings JSON…</button><input id="settingsFileInput" type="file" accept=".json,application/json" hidden><span class="small">8,192-byte HGR page</span></div>
-      <div class="row" id="diffMapExportRow" hidden><button id="saveDiffMaps" type="button" disabled title="Export processed RGB frames and unthresholded differences in a single JSON file">Save RGB Animation JSON…</button><button id="cancelDiffMapExport" type="button" hidden>Cancel export</button><span id="diffMapExportStatus" class="small" role="status" aria-live="polite"></span></div>
+      <div class="row" id="animationExportRow" hidden><button id="saveRGBAnimation" type="button" disabled title="Export processed RGB frames and rendered 8 KB HGR pages in a single JSON file">Save RGB Animation JSON…</button><button id="cancelAnimationExport" type="button" hidden>Cancel export</button><span id="animationExportStatus" class="small" role="status" aria-live="polite"></span></div>
     </section>
   </div>
 
@@ -675,26 +675,25 @@ const FIXTURES=[
   {id:'Q08_RANDOM_RGB',group:'quantizer',kind:'procedural',generator:'randomRGB',args:{seed:0x31415926},seed:0x12345678},
   {id:'H01_INTERLEAVE',group:'core',kind:'structural'},
   {id:'H02_MIXED_TARGET',group:'core',kind:'mixed-target'},
-  {id:'H03_RGB_ANIMATION_DIFF',group:'core',kind:'rgb-animation-diff'},
+  {id:'H03_RGB_ANIMATION_HGR',group:'core',kind:'rgb-animation-hgr'},
   {id:'DET_REPEAT',group:'core',kind:'determinism'}
 ];
 
 function runFixture(f){
   const t0=nowMs();
-  if(f.kind==='rgb-animation-diff'){
-    const a=Uint8Array.of(10,20,30,0,255,1,7,9,11,30,80,40);
-    const b=Uint8Array.of(10,20,30,255,0,1,7,29,0,40,90,50);
-    const expected=[0,255,20,10],map=calculateRGBDiffMap(a,b,2,2);
-    const metric=expected.every((v,i)=>map[i]===v);
+  if(f.kind==='rgb-animation-hgr'){
     const settings=defaultSettings();settings.scaling.targetHeight=160;
-    const frame=processRGBDiffFrame({position:0,frameNumber:1,settings,source:{width:1,height:1,rgbBuffer:Uint8Array.of(128,64,32).buffer}});
-    const frame2=processRGBDiffFrame({position:1,frameNumber:4,settings,source:{width:1,height:1,rgbBuffer:Uint8Array.of(128,64,32).buffer}});
-    rgbDiffPrevious=null;
-    const dimensions=JSON.parse(frame.rgbJSON).length===280*160*3;
-    const transition=JSON.parse(frame2.transitionJSON);
-    const identical=frame.transitionJSON===null&&transition.fromFrame===1&&transition.toFrame===4&&transition.values.length===280*160&&transition.values.every(v=>v===0);
-    const ok=metric&&dimensions&&identical;
-    return {fixtureId:f.id,status:ok?'pass':'fail',durationMs:nowMs()-t0,stages:{metric:metric?'pass':'fail',dimensions:dimensions?'pass':'fail',identical:identical?'pass':'fail'},hashes:{}};
+    const sourceRGB=Uint8Array.of(128,64,32),seed=0x12345678;
+    const processed=prepareSourceRGB(sourceRGB,1,1,settings);
+    const q=quantize280(processed,settings,seed);
+    const frame=serializeRGBAnimationFrame({position:0,frameNumber:4,settings},processed,{output:q,backendUsed:'javascript'});
+    const rgb=JSON.parse(frame.rgbJSON),page=JSON.parse(frame.hgrJSON);
+    const dimensions=rgb.length===280*160*3&&page.length===8192;
+    const exact=rgb.every((v,i)=>v===processed[i])&&page.every((v,i)=>v===q.hgrPage[i]);
+    let padding=true;
+    for(let y=160;y<HEIGHT;y++)for(let b=0;b<BYTES_PER_ROW;b++)if(page[hgrOffset(y,b)]!==0)padding=false;
+    const ok=dimensions&&exact&&padding&&frame.frameNumber===4&&!('transitionJSON' in frame);
+    return {fixtureId:f.id,status:ok?'pass':'fail',durationMs:nowMs()-t0,stages:{dimensions:dimensions?'pass':'fail',exact:exact?'pass':'fail',padding:padding?'pass':'fail'},hashes:{hgrPage:sha256Bytes(q.hgrPage)}};
   }
   if(f.kind==='mixed-target'){
     const settings=defaultSettings();settings.scaling.targetHeight=160;
@@ -752,37 +751,24 @@ function traceByte(rgb,settings,seed,row,byteColumn){
   return {row,byteColumn,x0:x,sourcePixels:values,winner:{pattern:v,phase:(v>>7)&1,dataBits:Array.from({length:7},(_,i)=>(v>>i)&1)},pageOffset:hgrOffset(row,byteColumn)};
 }
 
-/* RGB_DIFF_MAP_BEGIN */
-function calculateRGBDiffMap(previous,current,width,height){
-  const count=width*height;
-  if(previous.length<count*3||current.length<count*3)throw new Error('Processed RGB frame is too short for the diff map.');
-  const values=new Uint8Array(count);
-  for(let i=0,p=0;i<count;i++,p+=3){
-    values[i]=Math.max(Math.abs(current[p]-previous[p]),Math.abs(current[p+1]-previous[p+1]),Math.abs(current[p+2]-previous[p+2]));
-  }
-  return values;
+/* RGB_ANIMATION_FRAME_BEGIN */
+function serializeRGBAnimationFrame(msg,processed,backend){
+  const height=hgrTargetHeight(msg.settings),q=clearUnusedHgrRows(backend.output,msg.settings);
+  return {type:'rgbAnimationFrameResult',position:msg.position,frameNumber:msg.frameNumber,
+    rgbJSON:JSON.stringify(Array.from(processed.subarray(0,WIDTH*height*3))),
+    hgrJSON:JSON.stringify(Array.from(q.hgrPage)),
+    backendUsed:backend.backendUsed,backendFallbackReason:backend.fallbackReason||''};
 }
-// Dedicated export workers process one frame at a time. Only the previous processed
-// RGB frame is retained; the HGR quantizer is intentionally never invoked.
-let rgbDiffPrevious=null;
-function processRGBDiffFrame(msg){
-  const height=hgrTargetHeight(msg.settings),position=msg.position;
-  if(!Number.isInteger(position)||position<0||!Number.isInteger(msg.frameNumber)||msg.frameNumber<1)throw new Error('Invalid diff-map frame index.');
-  if(position===0)rgbDiffPrevious=null;
-  else if(!rgbDiffPrevious||rgbDiffPrevious.position!==position-1||rgbDiffPrevious.height!==height||rgbDiffPrevious.frameNumber>=msg.frameNumber)throw new Error('Diff-map frames must arrive in GIF order.');
+// Use the same preprocessing, backend and fixed sequence seed as the interactive converter.
+async function processRGBAnimationFrame(msg){
+  if(!Number.isInteger(msg.position)||msg.position<0||!Number.isInteger(msg.frameNumber)||msg.frameNumber<1)throw new Error('Invalid animation frame index.');
   const rgb=new Uint8Array(msg.source.rgbBuffer);
   if(rgb.length!==msg.source.width*msg.source.height*3)throw new Error('Invalid source RGB frame size.');
   const processed=prepareSourceRGB(rgb,msg.source.width,msg.source.height,msg.settings);
-  let transitionJSON=null;
-  if(rgbDiffPrevious){
-    const values=calculateRGBDiffMap(rgbDiffPrevious.processed,processed,WIDTH,height);
-    transitionJSON=JSON.stringify({fromFrame:rgbDiffPrevious.frameNumber,toFrame:msg.frameNumber,values:Array.from(values)});
-  }
-  rgbDiffPrevious={position,frameNumber:msg.frameNumber,height,processed};
-  const rgbJSON=JSON.stringify(Array.from(processed.subarray(0,WIDTH*height*3)));
-  return {type:'rgbDiffFrameResult',position,frameNumber:msg.frameNumber,rgbJSON,transitionJSON};
+  const backend=await quantizeWithBackend(processed,msg.settings,msg.randomSeed>>>0,msg.backend||'auto');
+  return serializeRGBAnimationFrame(msg,processed,backend);
 }
-/* RGB_DIFF_MAP_END */
+/* RGB_ANIMATION_FRAME_END */
 
 self.onmessage=async function(event){
   const msg=event.data||{};
@@ -795,8 +781,8 @@ self.onmessage=async function(event){
       const q0=nowMs(),backend=await quantizeWithBackend(processedRGB,settings,msg.randomSeed>>>0,msg.backend||'auto'),q=clearUnusedHgrRows(backend.output,settings),q1=nowMs();
       self.postMessage({type:'progress',requestId:msg.requestId,stage:'quantize',current:192,total:192});
       self.postMessage({type:'conversionResult',requestId:msg.requestId,metadata:{randomSeed:msg.randomSeed>>>0,outputWidth:280,outputHeight:hgrTargetHeight(settings),histogramParity:settings.image.stretchHistogram?'approximation':'not-used',backendRequested:backend.backendRequested,backendUsed:backend.backendUsed,backendFallbackReason:backend.fallbackReason},timing:{preprocessingMs:p1-p0,quantizationMs:q1-q0,totalMs:nowMs()-t0},buffers:{processedRGB:processedRGB.buffer,paletteImage:q.paletteImage.buffer,linearHgr:q.linearHgr.buffer,hgrPage:q.hgrPage.buffer}},[processedRGB.buffer,q.paletteImage.buffer,q.linearHgr.buffer,q.hgrPage.buffer]);
-    } else if(msg.type==='rgbDiffFrame'){
-      self.postMessage(processRGBDiffFrame(msg));
+    } else if(msg.type==='rgbAnimationFrame'){
+      self.postMessage(await processRGBAnimationFrame(msg));
     } else if(msg.type==='runTests'){
       const wanted=new Set(msg.groups||['core','quantizer']);let pass=0,fail=0,pending=0;
       for(const f of FIXTURES){if(!wanted.has(f.group))continue;const r=runFixture(f);if(r.status==='pass')pass++;else if(r.status==='reference-pending')pending++;else fail++;self.postMessage({type:'testResult',requestId:msg.requestId,...r});}
@@ -824,7 +810,9 @@ let source={fileName:'',width:0,height:0,rgb:null,bitmap:null,objectUrl:null,cro
 let preferredSourceCrop=null;
 // Retain only the selected composited GIF frames; convert the current frame on demand.
 let gifSequence=null;
-let diffMapExportJob=null;
+// Stable across frames and reloads: randomized tie-breaking must not create artificial animation changes.
+const GIF_ANIMATION_SEED=0x12345678;
+let animationExportJob=null;
 let result=null,requestId=0,currentRequest=0,dirty=true,sourceView='original',outputView='color',autoTimer=0,fileLoadVersion=0;
 const camera={active:false,stream:null,requestId:0,settingsRevision:0,requestRevision:0,lastCompletedAt:0,fpsSamples:[],canvas:document.createElement('canvas'),crop:null,cropWidth:0,cropHeight:0};
 const workerSource=$('worker-source').textContent,workerUrl=URL.createObjectURL(new Blob([workerSource],{type:'text/javascript'})),worker=new Worker(workerUrl);
@@ -1050,7 +1038,7 @@ function refreshGifNavigation(){
  $('gifNextFrame').disabled=!visible||sequence.position===sequence.frames.length-1;
  $('gifFramePosition').textContent=visible?(sequence.position+1)+' / '+sequence.frames.length:'';
  $('gifFramePosition').title=visible?'GIF frame '+(sequence.frames[sequence.position].index+1)+' / '+sequence.count:'';
- refreshDiffMapExportControls();
+ refreshAnimationExportControls();
 }
 function gifFrameInfo(sequence,frame){
  return sequence.fileName+' — frame '+(frame.index+1)+' / '+sequence.count+
@@ -1211,7 +1199,7 @@ function recordCameraCompletion(){
 }
 function exportBaseName(){return camera.active?'camera':(source.fileName.replace(/\.[^.]+$/,'')||'image');}
 
-function convertNow(){if(!source.rgb)return;syncSettings();const id=++requestId;currentRequest=id;$('progress').hidden=false;$('progress').value=0;$('convertBtn').disabled=true;$('status').className='status';$('status').textContent='Converting…';const crop=source.crop,copy=copySourceCropRGB(source.rgb,source.width,source.height,crop);worker.postMessage({type:'convert',requestId:id,source:{width:crop.width,height:crop.height,rgbBuffer:copy.buffer},settings:JSON.parse(JSON.stringify(settings)),backend:$('conversionBackend').value,randomSeed:(Date.now()/1000)>>>0},[copy.buffer]);}
+function convertNow(){if(!source.rgb)return;syncSettings();const id=++requestId;currentRequest=id;$('progress').hidden=false;$('progress').value=0;$('convertBtn').disabled=true;$('status').className='status';$('status').textContent='Converting…';const crop=source.crop,copy=copySourceCropRGB(source.rgb,source.width,source.height,crop);worker.postMessage({type:'convert',requestId:id,source:{width:crop.width,height:crop.height,rgbBuffer:copy.buffer},settings:JSON.parse(JSON.stringify(settings)),backend:$('conversionBackend').value,randomSeed:gifSequence&&gifSequence.frames.length>1?GIF_ANIMATION_SEED:(Date.now()/1000)>>>0},[copy.buffer]);}
 function backendDescription(metadata){
  const requested=metadata.backendRequested||'auto',used=metadata.backendUsed||'javascript',fallback=metadata.backendFallbackReason||'';
  let text=`Backend: ${used==='wasm'?'WASM':'JavaScript'}`;
@@ -1222,50 +1210,48 @@ function backendDescription(metadata){
 worker.onmessage=e=>{const m=e.data;if(m.requestId&&m.requestId!==currentRequest&&m.type!=='testResult'&&m.type!=='testSuiteComplete')return;if(m.type==='progress'){if(!camera.active){$('progress').hidden=false;$('progress').value=m.stage==='quantize'?m.current:0;}}else if(m.type==='conversionResult'){const live=camera.active&&m.requestId===camera.requestId,settingsCurrent=!live||camera.requestRevision===camera.settingsRevision;if(m.metadata.outputHeight!==currentTargetHeight()){if(live)cameraPump.complete();return;}result={processedRGB:new Uint8Array(m.buffers.processedRGB),paletteImage:new Uint8Array(m.buffers.paletteImage),linearHgr:new Uint8Array(m.buffers.linearHgr),hgrPage:new Uint8Array(m.buffers.hgrPage),metadata:m.metadata,timing:m.timing};$('progress').hidden=true;$('convertBtn').disabled=camera.active||!source.rgb;const backendText=backendDescription(m.metadata);if(live){recordCameraCompletion();if(settingsCurrent)cleanStatus(`Live HGR — ${m.timing.totalMs.toFixed(1)} ms per conversion${backendText}${m.metadata.histogramParity==='approximation'?' — histogram compatibility approximation active':''}.`);else{$('status').className='status dirty';$('status').textContent='Live HGR updating with changed settings…';}drawSource();drawOutput();cameraPump.complete();}else{cleanStatus(`Converted in ${m.timing.totalMs.toFixed(1)} ms${backendText}${m.metadata.histogramParity==='approximation'?' — histogram compatibility approximation active':''}.`);drawSource();drawOutput();}}else if(m.type==='error'){const live=camera.active&&m.requestId===camera.requestId;errStatus(`${m.stage}: ${m.message}`);$('progress').hidden=true;$('convertBtn').disabled=camera.active||!source.rgb;if(live){cameraPump.stop();}}else if(m.type==='testResult'){addTestRow(m);}else if(m.type==='testSuiteComplete'){const s=$('testSummary');s.className='status '+(m.failed?'error':m.referencePending?'dirty':'good');s.textContent=`${m.passed} passed, ${m.failed} failed, ${m.referencePending||0} reference pending.`;} };
 
 function downloadBlob(bytes,name,type='application/octet-stream'){const u=URL.createObjectURL(new Blob([bytes],{type})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}
-/* RGB_DIFF_EXPORT_BEGIN */
-function refreshDiffMapExportControls(){
+/* RGB_ANIMATION_EXPORT_BEGIN */
+function refreshAnimationExportControls(){
  const available=!camera.active&&!!gifSequence&&gifSequence.frames.length>1;
- const active=!!diffMapExportJob;
- $('diffMapExportRow').hidden=!available&&!active;
- $('saveDiffMaps').disabled=!available||active;
- $('cancelDiffMapExport').hidden=!active;
+ const active=!!animationExportJob;
+ $('animationExportRow').hidden=!available&&!active;
+ $('saveRGBAnimation').disabled=!available||active;
+ $('cancelAnimationExport').hidden=!active;
 }
-function makeRGBDiffMetadata(sequence,crop,snapshot){
+function makeRGBAnimationMetadata(sequence,crop,snapshot,backend){
  const height=snapshot.scaling.targetHeight===160?160:192;
  return {
   schemaVersion:1,
-  type:'RetroAppleJS.ConvertHGR.rgbDiffMaps',
+  type:'RetroAppleJS.ConvertHGR.rgbAnimation',
   source:{fileName:sequence.fileName,width:sequence.width,height:sequence.height,frameCount:sequence.count,alphaMatte:'#000000'},
   target:{width:280,height},
   crop:{...crop},
   settings:snapshot,
-  metric:{id:'max-absolute-rgb-channel-difference',formula:'max(abs(R2-R1),abs(G2-G1),abs(B2-B1))',min:0,max:255},
-  layout:{order:'row-major',origin:'top-left',index:'y*width+x',valuesPerPixel:1},
   rgbLayout:{order:'row-major',origin:'top-left',channels:['R','G','B'],valuesPerPixel:3,index:'(y*width+x)*3',encoding:'uint8-array',min:0,max:255},
+  hgrLayout:{encoding:'uint8-array',order:'apple-ii-hgr-memory-page',pageBytes:8192,bytesPerRow:40,pixelsPerByte:7,phaseBit:7,visibleHeight:height,offset:'((y & 7) << 10) + (((y >> 3) & 7) << 7) + floor(y / 64) * 40 + byteColumn'},
+  conversion:{backendRequested:backend,randomSeed:GIF_ANIMATION_SEED},
   frameNumberBase:1,
-  selectedFrameCount:sequence.frames.length,
-  transitionCount:sequence.frames.length-1,
-  loopTransition:false
+  selectedFrameCount:sequence.frames.length
  };
 }
-function finishRGBDiffExport(job,message){
- if(diffMapExportJob!==job)return;
- diffMapExportJob=null;
+function finishRGBAnimationExport(job,message){
+ if(animationExportJob!==job)return;
+ animationExportJob=null;
  job.worker.terminate();
- $('diffMapExportStatus').textContent=message;
- refreshDiffMapExportControls();
+ $('animationExportStatus').textContent=message;
+ refreshAnimationExportControls();
 }
-function cancelRGBDiffExport(){
- if(diffMapExportJob)finishRGBDiffExport(diffMapExportJob,'Diff-map export cancelled.');
+function cancelRGBAnimationExport(){
+ if(animationExportJob)finishRGBAnimationExport(animationExportJob,'Animation export cancelled.');
 }
-function sendRGBDiffFrame(job){
+function sendRGBAnimationFrame(job){
  const frame=job.sequence.frames[job.position];
  const rgb=copyGifFrameRGB(frame,job.sequence.width,job.sequence.height,job.crop);
- job.worker.postMessage({type:'rgbDiffFrame',position:job.position,frameNumber:frame.index+1,
-  source:{width:job.crop.width,height:job.crop.height,rgbBuffer:rgb.buffer},settings:job.settings},[rgb.buffer]);
+ job.worker.postMessage({type:'rgbAnimationFrame',position:job.position,frameNumber:frame.index+1,
+  source:{width:job.crop.width,height:job.crop.height,rgbBuffer:rgb.buffer},settings:job.settings,backend:job.backend,randomSeed:GIF_ANIMATION_SEED},[rgb.buffer]);
 }
-function startRGBDiffExport(){
- if(diffMapExportJob||camera.active||!gifSequence||gifSequence.frames.length<2)return;
+function startRGBAnimationExport(){
+ if(animationExportJob||camera.active||!gifSequence||gifSequence.frames.length<2)return;
  let job=null;
  try{
   syncSettings();
@@ -1273,54 +1259,48 @@ function startRGBDiffExport(){
   const sequence={...gifSequence,frames:gifSequence.frames.slice()};
   const crop=normalizeSourceCrop(source.crop,sequence.width,sequence.height);
   const snapshot=JSON.parse(JSON.stringify(settings));snapshot.crop={...crop};
-  const metadata=makeRGBDiffMetadata(sequence,crop,snapshot);
+  const backend=$('conversionBackend').value;
+  const metadata=makeRGBAnimationMetadata(sequence,crop,snapshot,backend);
   const base=sequence.fileName.replace(/\.gif$/i,'');
   const fileName=base+'-280x'+metadata.target.height+'-rgb-animation.json';
   // Collect individual JSON strings as Blob parts, not giant numeric arrays.
-  // This preserves full RGB data and keeps only one previous processed frame in the worker.
-  job={sequence,crop,settings:snapshot,position:0,fileName,
-   parts:[JSON.stringify(metadata).slice(0,-1)+',"frames":['],transitions:[],worker:new Worker(workerUrl)};
-  diffMapExportJob=job;
-  refreshDiffMapExportControls();
-  $('diffMapExportStatus').textContent='Processing 0 / '+sequence.frames.length+' frames…';
+  // The worker converts one frame at a time; it retains no transition state.
+  job={sequence,crop,settings:snapshot,backend,position:0,fileName,
+   parts:[JSON.stringify(metadata).slice(0,-1)+',"frames":['],worker:new Worker(workerUrl)};
+  animationExportJob=job;
+  refreshAnimationExportControls();
+  $('animationExportStatus').textContent='Processing 0 / '+sequence.frames.length+' frames…';
   job.worker.onerror=event=>{
    event.preventDefault();
-   finishRGBDiffExport(job,'Diff-map export failed: '+(event.message||'Worker error.'));
+   finishRGBAnimationExport(job,'Animation export failed: '+(event.message||'Worker error.'));
   };
   job.worker.onmessage=event=>{
-   if(diffMapExportJob!==job)return;
+   if(animationExportJob!==job)return;
    try{
     const msg=event.data;
     if(msg.type==='error')throw new Error(msg.message);
-    if(msg.type!=='rgbDiffFrameResult'||msg.position!==job.position||msg.frameNumber!==job.sequence.frames[job.position].index+1)throw new Error('Unexpected diff-map worker response.');
-    if(typeof msg.rgbJSON!=='string')throw new Error('Missing processed RGB frame.');
+    if(msg.type!=='rgbAnimationFrameResult'||msg.position!==job.position||msg.frameNumber!==job.sequence.frames[job.position].index+1)throw new Error('Unexpected animation worker response.');
+    if(typeof msg.rgbJSON!=='string'||typeof msg.hgrJSON!=='string')throw new Error('Missing processed RGB frame or HGR page.');
     const frame=job.sequence.frames[job.position];
     if(job.position>0)job.parts.push(',');
-    job.parts.push('{"frameNumber":'+(frame.index+1)+',"delayMs":'+JSON.stringify(frame.delayMs)+',"rgb":',msg.rgbJSON,'}');
-    if(job.position>0){
-     if(typeof msg.transitionJSON!=='string')throw new Error('Missing transition map.');
-     if(job.position>1)job.transitions.push(',');
-     job.transitions.push(msg.transitionJSON);
-    }
+    job.parts.push('{"frameNumber":'+(frame.index+1)+',"delayMs":'+JSON.stringify(frame.delayMs)+',"backendUsed":'+JSON.stringify(msg.backendUsed)+',"backendFallbackReason":'+JSON.stringify(msg.backendFallbackReason)+',"rgb":',msg.rgbJSON,',"hgr":',msg.hgrJSON,'}');
     job.position++;
-    $('diffMapExportStatus').textContent='Processed '+job.position+' / '+sequence.frames.length+' frames…';
+    $('animationExportStatus').textContent='Processed '+job.position+' / '+sequence.frames.length+' frames…';
     if(job.position===sequence.frames.length){
-     job.parts.push('],"transitions":[');
-     for(const part of job.transitions)job.parts.push(part);
      job.parts.push(']}\n');
      const blob=new Blob(job.parts,{type:'application/json'});
      downloadBlob(blob,job.fileName,'application/json');
-     finishRGBDiffExport(job,'Exported '+job.position+' RGB frames and '+(job.position-1)+' diff maps: '+job.fileName);
-    }else sendRGBDiffFrame(job);
-   }catch(error){finishRGBDiffExport(job,'Diff-map export failed: '+error.message);}
+     finishRGBAnimationExport(job,'Exported '+job.position+' RGB/HGR frames: '+job.fileName);
+    }else sendRGBAnimationFrame(job);
+   }catch(error){finishRGBAnimationExport(job,'Animation export failed: '+error.message);}
   };
-  sendRGBDiffFrame(job);
+  sendRGBAnimationFrame(job);
  }catch(error){
-  if(job&&diffMapExportJob===job)finishRGBDiffExport(job,'Diff-map export failed: '+error.message);
-  else $('diffMapExportStatus').textContent='Diff-map export failed: '+error.message;
+  if(job&&animationExportJob===job)finishRGBAnimationExport(job,'Animation export failed: '+error.message);
+  else $('animationExportStatus').textContent='Animation export failed: '+error.message;
  }
 }
-/* RGB_DIFF_EXPORT_END */
+/* RGB_ANIMATION_EXPORT_END */
 
 function saveHgr(){if(result&&!dirty)downloadBlob(result.hgrPage,exportBaseName()+'.HGR');}
 /* SETTINGS_JSON_BEGIN */
@@ -1416,7 +1396,7 @@ function inspect(ev){if(!result)return;const r=$('outputCanvas').getBoundingClie
 function addTestRow(m){const tr=document.createElement('tr'),status=m.status==='pass'?'pass':m.status==='fail'?'fail':'pending',hash=m.hashes?.hgrPage||'';tr.innerHTML=`<td>${m.fixtureId}</td><td class="${status}">${m.status}</td><td>${m.durationMs.toFixed(1)} ms</td><td title="${hash}">${hash.slice(0,16)}${hash?'…':''}</td>`;$('testBody').appendChild(tr);}
 function runTests(groups){$('testBody').innerHTML='';$('testSummary').className='status';$('testSummary').textContent='Running…';const id=++requestId;worker.postMessage({type:'runTests',requestId:id,groups});}
 
-$('openBtn').onclick=()=>{if(camera.active)stopCamera();$('fileInput').value='';$('fileInput').click();};$('cameraStartBtn').onclick=startCamera;$('cameraStopBtn').onclick=stopCamera;$('fileInput').onchange=e=>e.target.files[0]&&loadFile(e.target.files[0]);$('convertBtn').onclick=convertNow;$('saveHgr').onclick=saveHgr;$('savePng').onclick=savePng;$('saveDiffMaps').onclick=startRGBDiffExport;$('cancelDiffMapExport').onclick=cancelRGBDiffExport;$('saveSettings').onclick=saveSettings;$('loadSettings').onclick=()=>{$('settingsFileInput').value='';$('settingsFileInput').click();};$('settingsFileInput').onchange=e=>loadSettingsFile(e.target.files[0]);
+$('openBtn').onclick=()=>{if(camera.active)stopCamera();$('fileInput').value='';$('fileInput').click();};$('cameraStartBtn').onclick=startCamera;$('cameraStopBtn').onclick=stopCamera;$('fileInput').onchange=e=>e.target.files[0]&&loadFile(e.target.files[0]);$('convertBtn').onclick=convertNow;$('saveHgr').onclick=saveHgr;$('savePng').onclick=savePng;$('saveRGBAnimation').onclick=startRGBAnimationExport;$('cancelAnimationExport').onclick=cancelRGBAnimationExport;$('saveSettings').onclick=saveSettings;$('loadSettings').onclick=()=>{$('settingsFileInput').value='';$('settingsFileInput').click();};$('settingsFileInput').onchange=e=>loadSettingsFile(e.target.files[0]);
 $('dropZone').ondragover=e=>{e.preventDefault();};$('dropZone').ondrop=e=>{e.preventDefault();if(e.dataTransfer.files[0])loadFile(e.dataTransfer.files[0]);};
 for(const id of Object.keys(cropFields)){
  $(id).addEventListener('input',()=>readCropField(id,false));
@@ -1438,7 +1418,7 @@ $('xMinus').onclick=e=>nudge('x',-1,e);$('xPlus').onclick=e=>nudge('x',1,e);$('y
 ['perceptual','luma','weightR','weightG','weightB','colorShift','greyscale','histogram','gamma','fillMode','filter','errorMode','orderedOffset'].forEach(id=>$(id).addEventListener('input',()=>{syncSettings();markDirty();}));document.querySelectorAll('.errcoef').forEach(e=>e.addEventListener('input',()=>{syncSettings();markDirty();}));$('autoConvert').onchange=()=>{const enabled=$('autoConvert').checked;if(camera.active){if(enabled){cameraPump.start();$('status').className='status';$('status').textContent='Live HGR auto-convert resumed.';}else{cameraPump.stop();camera.requestId=0;currentRequest=++requestId;$('status').className='status';$('status').textContent='Camera active — Auto-convert is off.';}return;}if(enabled&&dirty&&source.rgb)convertNow();};
 $('conversionBackend').onchange=()=>{markDirty('Conversion backend changed — output is not current.');};
 $('runCoreTests').onclick=()=>runTests(['core']);$('runQuantTests').onclick=()=>runTests(['quantizer']);$('runAllTests').onclick=()=>runTests(['core','quantizer']);$('clearTests').onclick=()=>{$('testBody').innerHTML='';$('testSummary').textContent='No tests run.';};
-for(const [k,v] of Object.entries(settings.dither.error))document.querySelector(`.errcoef[data-k="${k}"]`).value=v;updateControlState();refreshTargetControls();$('cameraStartBtn').disabled=!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);window.addEventListener('beforeunload',()=>{if(diffMapExportJob)diffMapExportJob.worker.terminate();ConvertHGRGifPicker.close();cameraPump.stop();camera.stream?.getTracks().forEach(t=>t.stop());if(source.objectUrl)URL.revokeObjectURL(source.objectUrl);worker.terminate();URL.revokeObjectURL(workerUrl);});
+for(const [k,v] of Object.entries(settings.dither.error))document.querySelector(`.errcoef[data-k="${k}"]`).value=v;updateControlState();refreshTargetControls();$('cameraStartBtn').disabled=!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);window.addEventListener('beforeunload',()=>{if(animationExportJob)animationExportJob.worker.terminate();ConvertHGRGifPicker.close();cameraPump.stop();camera.stream?.getTracks().forEach(t=>t.stop());if(source.objectUrl)URL.revokeObjectURL(source.objectUrl);worker.terminate();URL.revokeObjectURL(workerUrl);});
 })();
 </script>
 
