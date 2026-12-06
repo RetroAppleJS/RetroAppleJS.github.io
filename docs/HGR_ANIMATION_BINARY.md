@@ -154,6 +154,7 @@ returns the simulated screen to the initial visible image. A nonzero
 mismatch is reported as a warning, not silently repaired; the user can
 edit the masks and export again.
 
-The binary is a compact, standalone data file. This version does not
-specify a 6502 implementation, page flipping, video synchronization,
-audio, or playback speed guarantees.
+The binary is a compact, standalone data file. The first native 6502
+player is documented in [HGRA_PLAYER.md](HGRA_PLAYER.md). The format does
+not require page flipping, video synchronization, audio, or playback
+speed guarantees.
