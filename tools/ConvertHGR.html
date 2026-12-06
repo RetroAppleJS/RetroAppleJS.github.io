@@ -110,7 +110,7 @@
       <div class="canvasWrap" id="outputWrap"><canvas id="outputCanvas" width="280" height="192"></canvas></div>
       <dl class="inspector"><dt>X/Y</dt><dd id="ixy">—</dd><dt>Processed RGB</dt><dd id="irgb">—</dd><dt>Palette</dt><dd id="ipal">—</dd><dt>Byte</dt><dd id="ibyte">—</dd><dt>Phase</dt><dd id="iphase">—</dd><dt>HGR offset</dt><dd id="ioffset">—</dd></dl>
       <div class="row"><button id="savePng" disabled>Save PNG…</button><button id="saveHgr" disabled>Save HGR…</button><button id="saveSettings">Save Settings JSON…</button><button id="loadSettings">Load Settings JSON…</button><input id="settingsFileInput" type="file" accept=".json,application/json" hidden><span class="small">8,192-byte HGR page</span></div>
-      <div class="row" id="diffMapExportRow" hidden><button id="saveDiffMaps" type="button" disabled title="Export unthresholded differences between consecutive processed RGB frames">Save RGB Diff Maps JSON…</button><button id="cancelDiffMapExport" type="button" hidden>Cancel export</button><span id="diffMapExportStatus" class="small" role="status" aria-live="polite"></span></div>
+      <div class="row" id="diffMapExportRow" hidden><button id="saveDiffMaps" type="button" disabled title="Export processed RGB frames and unthresholded differences in a single JSON file">Save RGB Animation JSON…</button><button id="cancelDiffMapExport" type="button" hidden>Cancel export</button><span id="diffMapExportStatus" class="small" role="status" aria-live="polite"></span></div>
     </section>
   </div>
 
@@ -675,11 +675,27 @@ const FIXTURES=[
   {id:'Q08_RANDOM_RGB',group:'quantizer',kind:'procedural',generator:'randomRGB',args:{seed:0x31415926},seed:0x12345678},
   {id:'H01_INTERLEAVE',group:'core',kind:'structural'},
   {id:'H02_MIXED_TARGET',group:'core',kind:'mixed-target'},
+  {id:'H03_RGB_ANIMATION_DIFF',group:'core',kind:'rgb-animation-diff'},
   {id:'DET_REPEAT',group:'core',kind:'determinism'}
 ];
 
 function runFixture(f){
   const t0=nowMs();
+  if(f.kind==='rgb-animation-diff'){
+    const a=Uint8Array.of(10,20,30,0,255,1,7,9,11,30,80,40);
+    const b=Uint8Array.of(10,20,30,255,0,1,7,29,0,40,90,50);
+    const expected=[0,255,20,10],map=calculateRGBDiffMap(a,b,2,2);
+    const metric=expected.every((v,i)=>map[i]===v);
+    const settings=defaultSettings();settings.scaling.targetHeight=160;
+    const frame=processRGBDiffFrame({position:0,frameNumber:1,settings,source:{width:1,height:1,rgbBuffer:Uint8Array.of(128,64,32).buffer}});
+    const frame2=processRGBDiffFrame({position:1,frameNumber:4,settings,source:{width:1,height:1,rgbBuffer:Uint8Array.of(128,64,32).buffer}});
+    rgbDiffPrevious=null;
+    const dimensions=JSON.parse(frame.rgbJSON).length===280*160*3;
+    const transition=JSON.parse(frame2.transitionJSON);
+    const identical=frame.transitionJSON===null&&transition.fromFrame===1&&transition.toFrame===4&&transition.values.length===280*160&&transition.values.every(v=>v===0);
+    const ok=metric&&dimensions&&identical;
+    return {fixtureId:f.id,status:ok?'pass':'fail',durationMs:nowMs()-t0,stages:{metric:metric?'pass':'fail',dimensions:dimensions?'pass':'fail',identical:identical?'pass':'fail'},hashes:{}};
+  }
   if(f.kind==='mixed-target'){
     const settings=defaultSettings();settings.scaling.targetHeight=160;
     settings.image.gamma=1;settings.image.maxColorShift=0;settings.image.stretchHistogram=true;
@@ -763,7 +779,8 @@ function processRGBDiffFrame(msg){
     transitionJSON=JSON.stringify({fromFrame:rgbDiffPrevious.frameNumber,toFrame:msg.frameNumber,values:Array.from(values)});
   }
   rgbDiffPrevious={position,frameNumber:msg.frameNumber,height,processed};
-  return {type:'rgbDiffFrameResult',position,frameNumber:msg.frameNumber,transitionJSON};
+  const rgbJSON=JSON.stringify(Array.from(processed.subarray(0,WIDTH*height*3)));
+  return {type:'rgbDiffFrameResult',position,frameNumber:msg.frameNumber,rgbJSON,transitionJSON};
 }
 /* RGB_DIFF_MAP_END */
 
@@ -1224,8 +1241,9 @@ function makeRGBDiffMetadata(sequence,crop,snapshot){
   settings:snapshot,
   metric:{id:'max-absolute-rgb-channel-difference',formula:'max(abs(R2-R1),abs(G2-G1),abs(B2-B1))',min:0,max:255},
   layout:{order:'row-major',origin:'top-left',index:'y*width+x',valuesPerPixel:1},
+  rgbLayout:{order:'row-major',origin:'top-left',channels:['R','G','B'],valuesPerPixel:3,index:'(y*width+x)*3',encoding:'uint8-array',min:0,max:255},
   frameNumberBase:1,
-  frames:sequence.frames.map(frame=>({frameNumber:frame.index+1,delayMs:frame.delayMs})),
+  selectedFrameCount:sequence.frames.length,
   transitionCount:sequence.frames.length-1,
   loopTransition:false
  };
@@ -1257,11 +1275,11 @@ function startRGBDiffExport(){
   const snapshot=JSON.parse(JSON.stringify(settings));snapshot.crop={...crop};
   const metadata=makeRGBDiffMetadata(sequence,crop,snapshot);
   const base=sequence.fileName.replace(/\.gif$/i,'');
-  const fileName=base+'-280x'+metadata.target.height+'-rgb-diff-maps.json';
-  // Stream individual JSON transition strings into Blob parts rather than collecting
-  // all processed RGB frames or constructing a giant array of JavaScript numbers.
+  const fileName=base+'-280x'+metadata.target.height+'-rgb-animation.json';
+  // Collect individual JSON strings as Blob parts, not giant numeric arrays.
+  // This preserves full RGB data and keeps only one previous processed frame in the worker.
   job={sequence,crop,settings:snapshot,position:0,fileName,
-   parts:[JSON.stringify(metadata).slice(0,-1)+',"transitions":['],worker:new Worker(workerUrl)};
+   parts:[JSON.stringify(metadata).slice(0,-1)+',"frames":['],transitions:[],worker:new Worker(workerUrl)};
   diffMapExportJob=job;
   refreshDiffMapExportControls();
   $('diffMapExportStatus').textContent='Processing 0 / '+sequence.frames.length+' frames…';
@@ -1275,18 +1293,22 @@ function startRGBDiffExport(){
     const msg=event.data;
     if(msg.type==='error')throw new Error(msg.message);
     if(msg.type!=='rgbDiffFrameResult'||msg.position!==job.position||msg.frameNumber!==job.sequence.frames[job.position].index+1)throw new Error('Unexpected diff-map worker response.');
+    if(typeof msg.rgbJSON!=='string')throw new Error('Missing processed RGB frame.');
+    const frame=job.sequence.frames[job.position];
+    if(job.position>0)job.parts.push(',');
+    job.parts.push('{"frameNumber":'+(frame.index+1)+',"delayMs":'+JSON.stringify(frame.delayMs)+',"rgb":',msg.rgbJSON,'}');
     if(job.position>0){
      if(typeof msg.transitionJSON!=='string')throw new Error('Missing transition map.');
-     if(job.position>1)job.parts.push(',');
-     job.parts.push(msg.transitionJSON);
+     if(job.position>1)job.transitions.push(',');
+     job.transitions.push(msg.transitionJSON);
     }
     job.position++;
     $('diffMapExportStatus').textContent='Processed '+job.position+' / '+sequence.frames.length+' frames…';
     if(job.position===sequence.frames.length){
-     job.parts.push(']}\n');
+     job.parts.push('],"transitions":[',...job.transitions,']}\n');
      const blob=new Blob(job.parts,{type:'application/json'});
      downloadBlob(blob,job.fileName,'application/json');
-     finishRGBDiffExport(job,'Exported '+(job.position-1)+' diff maps: '+job.fileName);
+     finishRGBDiffExport(job,'Exported '+job.position+' RGB frames and '+(job.position-1)+' diff maps: '+job.fileName);
     }else sendRGBDiffFrame(job);
    }catch(error){finishRGBDiffExport(job,'Diff-map export failed: '+error.message);}
   };
