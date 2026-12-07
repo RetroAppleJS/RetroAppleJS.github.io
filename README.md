@@ -102,9 +102,10 @@ The current implementations include:
 | 16K Language Card | Microsoft-compatible bank-switched RAM expansion in slot 0 |
 | Videx VideoTerm | 80-column display, resident firmware, character ROMs, and a separate video output device |
 | ThunderClock Plus | Real-time clock, interrupt generation, and emulated BSR/X-10 output |
-| Applied Engineering Serial Pro | Serial interface and real-time clock, with an attached browser terminal and an optional GPT serial peer |
+| Serial Pro | Serial interface and real-time clock from Applied Engineering, with an attached browser terminal and an optional GPT serial peer |
 | AppleMouse II Interface | Original slot ROM with PIA command/handshake emulation and host mouse input |
 | LIRON / Apple 3.5 Disk Interface | SmartPort transport with attached UniDisk 3.5 and HD20 block-storage devices |
+| Mockingboard | Iconic sound card from Sweet Micro Systems |
 | SID chip | Imaginary sound card with SID synthesiser chip |
 | Dithertizer II (`DITHER`) | Monochrome camera capture compatible with the original DSCAN 4.2 driver |
 | Color capture extension (`DITHER2`) | Experimental ConvertHGR-based capture that preserves HGR color-phase bits |
