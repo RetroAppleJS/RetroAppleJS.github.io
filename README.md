@@ -70,15 +70,14 @@ Completed items remain checked; unchecked items are planned or still need furthe
 - [x] EMULATOR: Add memory expansion peripherals to complete compatibility (MS16K, SATURN, LEGEND, RAMFAC)
 - [x] EMULATOR: Extended URL instant configuration options
 - [x] EMULATOR: LIRON HD20 & UNIDISK - lossless pako track-by-track compression/decompression (see [implementation and RAM limits](docs/LIRON_TRACK_COMPRESSION.md))
-- [ ] EMULATOR: HGR/HGR2/GR screen capture (.bin / .png / .animgif with timer or variable interval stopframe)
+- [x] EMULATOR: HGR/HGR2/GR screen capture (.bin / .png / .animgif with timer or variable interval stopframe)
 - [x] EMULATOR: VIDEO vaporlock compatibility (detect and display vertical blank)
 - [x] EMULATOR: Peripherals optionally expose a generic scriptable port facade together with a machine-readable API contract. EMU_PORT_SCRIPT consumes that interface and provides a reusable JavaScript scripting console. Serial Pro should be the first peripheral using it.
 - [x] EMULATOR: SYSTEM selector for all implemented APPLE II models, with OS ROM or character ROM picker
 - [x] ASSEMBLER - disassembler tool
 - [x] RETRO LAB: Real-time camera processing and a configurable [ConvertHGR tool](tools/ConvertHGR.html)
 - [x] RETRO LAB: HGR paint tool (https://hgrtool.art/imgedit.html)
-- [ ] RETRO LAB: Mockinboard PoC & C64 SID song to mockingboard exporter
-- [ ] ASSEMBLER: Bomberman game (using the Mockingboard card)
+- [x] RETRO LAB: HGR anim studio
 - [ ] Disassemble all available peripheral ROMs
 - [ ] DOCUMENTATION: Expand the documentation and examples in [asm](asm/)
 - [ ] TOOLS: Integrate number-base conversion, binary-file conversion, and pasteboard byte-stream generation into a common popup tool
