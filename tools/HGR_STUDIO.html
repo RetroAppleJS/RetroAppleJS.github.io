@@ -377,8 +377,10 @@ function downloadBlob(data, name, type='application/octet-stream'){
  }
  const link=document.createElement('a');
  try{
-  // Use typed DOM properties rather than reparsing dynamic text as HTML attributes.
-  // The href is only a browser-generated blob: URL, checked above.
+  // Reject HTML metacharacters explicitly as well as checking the blob: scheme.
+  // This guard is recognized by CodeQL and preserves the exact object URL
+  // (including IPv6 origins), unlike URI-encoding an already serialized URL.
+  if(/["'&<>]/.test(objectURL))throw Error('Invalid characters in generated blob URL');
   link.href=objectURL;
   link.download=filename;
   link.rel='noopener noreferrer';
