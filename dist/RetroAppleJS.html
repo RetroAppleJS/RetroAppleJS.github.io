@@ -83624,8 +83624,7 @@ Label1 TXA
                   var raw = segment.bytes.slice(offset,offset+size);
                   if(!mnemonic)
                     mnemonic = data + " " + raw.map(function(b){return "$" + hex(b,2);}).join(",");
-                  var bytes = raw.map(function(b){return hex(b,2);}).join(" ");
-                  lines.push("        " + mnemonic.padEnd(18," ") + " ; " + hex(pc,4) + ": " + bytes);
+                  lines.push("        " + mnemonic);
                   offset += size;
                 }
               }
