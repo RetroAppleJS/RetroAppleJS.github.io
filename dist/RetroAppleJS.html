@@ -81460,9 +81460,8 @@ var ASM_OfflineSources =
                   <form name="ASMboard" onsubmit="return false">
                     <textarea id="ASM_boardText" cols=40 rows=4 style="float:left" placeholder="Byte-code output" name="boardText"></textarea><br>
                     <input title="Send byte code to emulator" id="ASM_toEmulatorButton" class="ASM_toEmulatorButton" type="button" value="to emulator">
+                    <input title="Disassemble byte code" id="ASM_disassembleButton" type="button" value="disassemble">
                     <input title="Send byte code to debugger" id="ASM_toDebuggerButton" class="ASM_toDebuggerButton" type="button" value="to debugger">
-                    <input title="Copy byte code to clipboard" type="button" id="ASM_copyByteCodeButton" value="copy">
-                    <input title="Clear byte code" type="button" value="Clear" onclick="javascript:ASM_clearBoard()">
                     <span id="ASM_byteCodeInfo" style="color:#000000;font-family:arial;font-size:11px;padding:0px 6px;white-space:nowrap;">0 bytes</span>
                     <input type="button" value="X" onclick="javascript:oCOM.POPUP.off('tab2.2')">
                   </form>
@@ -81881,6 +81880,7 @@ Label1 TXA
 
             var ASM_currentJsonText = "";
             var ASM_currentDiagnosticsText = "";
+            var ASM_currentDisassemblyText = "";
             var ASM_currentByteCodeText = "";
             var ASM_currentErrorCount = 0;
             var ASM_currentWarningCount = 0;
@@ -82377,7 +82377,7 @@ Label1 TXA
 
               text.value = ASM_outputPopupKind == "diagnostics"
                 ? ASM_currentDiagnosticsText
-                : ASM_currentJsonText;
+                : ASM_outputPopupKind == "disassembly" ? ASM_currentDisassemblyText : ASM_currentJsonText;
             }
 
             function ASM_openOutputPopup(kind)
@@ -82387,9 +82387,9 @@ Label1 TXA
               var title = ASM_el("ASM_outputPopupTitle");
               if(!back || !text || !title) return;
 
-              ASM_outputPopupKind = kind == "diagnostics" ? "diagnostics" : "json";
-              title.textContent = ASM_outputPopupKind == "diagnostics" ? "Assembly diagnostics" : "JSON output";
-              text.value = ASM_outputPopupKind == "diagnostics" ? ASM_currentDiagnosticsText : ASM_currentJsonText;
+              ASM_outputPopupKind = kind == "diagnostics" || kind == "disassembly" ? kind : "json";
+              title.textContent = ASM_outputPopupKind == "diagnostics" ? "Assembly diagnostics" : ASM_outputPopupKind == "disassembly" ? "Disassembly" : "JSON output";
+              text.value = ASM_outputPopupKind == "diagnostics" ? ASM_currentDiagnosticsText : ASM_outputPopupKind == "disassembly" ? ASM_currentDisassemblyText : ASM_currentJsonText;
               text.scrollTop = 0;
               text.scrollLeft = 0;
               back.hidden = false;
@@ -83544,9 +83544,97 @@ Label1 TXA
               return ok;
             }
 
-            function ASM_clearBoard()
+            function ASM_parseDisassemblyBytes(text)
             {
-              ASM_setByteCodeOutput("",0);
+              var segments = [], pc = 0, segment = null, count = 0;
+              var lines = String(text || "").split(/\r\n|\r|\n/);
+              for(var i=0;i<lines.length;i++)
+              {
+                var line = lines[i].replace(/;.*$/,"").replace(/\/\/.*$/,"").trim();
+                if(!line) continue;
+                var address = line.match(/^\$?([0-9a-f]{4})(?:\s*:\s*|\s+|$)/i);
+                if(address)
+                {
+                  pc = parseInt(address[1],16);
+                  line = line.slice(address[0].length).trim();
+                }
+                if(!line) continue;
+                var tokens = line.split(/[\s,]+/);
+                for(var j=0;j<tokens.length;j++)
+                {
+                  if(!/^(?:\$|0x)?[0-9a-f]{2}$/i.test(tokens[j]))
+                    throw new Error("Line " + (i+1) + ": invalid hexadecimal byte " + tokens[j]);
+                  if(!segment || ((segment.pc + segment.bytes.length) & 0xFFFF) !== pc)
+                  {
+                    segment = {pc:pc,bytes:[]};
+                    segments.push(segment);
+                  }
+                  segment.bytes.push(parseInt(tokens[j].replace(/^\$|^0x/i,""),16));
+                  count++;
+                  pc = (pc + 1) & 0xFFFF;
+                }
+              }
+              return {segments:segments,count:count};
+            }
+
+            function ASM_formatDisassembly(parsed,decoder)
+            {
+              var table = decoder.getOpcodeTable();
+              if(!table || !table.length) throw new Error("6502 opcode table is unavailable.");
+              var lines = [];
+              function hex(value,width)
+              {
+                return value.toString(16).toUpperCase().padStart(width,"0");
+              }
+              for(var i=0;i<parsed.segments.length;i++)
+              {
+                var segment = parsed.segments[i];
+                if(i) lines.push("");
+                for(var offset=0;offset<segment.bytes.length;)
+                {
+                  var pc = (segment.pc + offset) & 0xFFFF;
+                  var opcode = segment.bytes[offset];
+                  var entry = table[opcode];
+                  var size = decoder.instructionLength(opcode);
+                  var mnemonic;
+                  if(!entry || !entry[0] || !/^[A-Z]{3}$/i.test(entry[0]) || size > segment.bytes.length-offset)
+                  {
+                    size = 1;
+                    mnemonic = ".BYTE $" + hex(opcode,2);
+                  }
+                  else
+                  {
+                    mnemonic = decoder.disassemble({
+                      pc:pc,code_arr:segment.bytes.slice(offset,offset+size)
+                    }).mnemonic.replace(/&nbsp;/g," ").trim();
+                  }
+                  var bytes = segment.bytes.slice(offset,offset+size).map(function(b){return hex(b,2);}).join(" ");
+                  lines.push(hex(pc,4) + ": " + bytes.padEnd(8," ") + "  " + mnemonic);
+                  offset += size;
+                }
+              }
+              return lines.join("\n");
+            }
+
+            function ASM_disassembleBoard()
+            {
+              ASM_syncByteCodeFromBoard();
+              try
+              {
+                var parsed = ASM_parseDisassemblyBytes(ASM_currentByteCodeText);
+                if(!parsed.count) throw new Error("No hexadecimal bytes to disassemble.");
+                if(typeof oDBGUI == "undefined" || typeof DASM != "function")
+                  throw new Error("6502 disassembler is unavailable.");
+                ASM_currentDisassemblyText = ASM_formatDisassembly(parsed,oDBGUI);
+                ASM_updateByteCodeInfo(parsed.count);
+                ASM_setStatus("Disassembled " + parsed.count + " bytes.","ok");
+              }
+              catch(err)
+              {
+                ASM_currentDisassemblyText = "Disassembly failed: " + err.message;
+                ASM_setStatus(ASM_currentDisassemblyText,"warn");
+              }
+              ASM_openOutputPopup("disassembly");
             }
 
             function ASM_resizeTextAreaToContent(el)
@@ -83987,7 +84075,7 @@ Label1 TXA
               var symbolFileNameInput = ASM_el("ASM_symbolFileNameInput");
               var downloadSourceButton = ASM_el("ASM_downloadSourceButton");
               var uploadSourceButton = ASM_el("ASM_uploadSourceButton");
-              var copyByteCodeButton = ASM_el("ASM_copyByteCodeButton");
+              var disassembleButton = ASM_el("ASM_disassembleButton");
               var copyIncludeButton = ASM_el("ASM_copyIncludeButton");
               var closeIncludeButton = ASM_el("ASM_closeIncludeButton");
               var jsonPopupButton = ASM_el("ASM_jsonPopupButton");
@@ -84059,7 +84147,7 @@ Label1 TXA
                 if(ev.key == "Enter") { ev.preventDefault(); ASM_getSymbolFileName(); symbolFileNameInput.blur(); }
               });
               if(downloadSourceButton) downloadSourceButton.addEventListener("click",ASM_downloadSource);
-              if(copyByteCodeButton) copyByteCodeButton.addEventListener("click",function(){ ASM_syncByteCodeFromBoard(); ASM_copyText(ASM_currentByteCodeText,"Byte code copied to clipboard."); });
+              if(disassembleButton) disassembleButton.addEventListener("click",ASM_disassembleBoard);
               if(copyIncludeButton) copyIncludeButton.addEventListener("click",function(){
                 var includeMount = ASM_el("ASM_includeMount");
                 ASM_copyText(includeMount ? includeMount.value : "","Include file copied to clipboard.");
@@ -84071,7 +84159,7 @@ Label1 TXA
                 var text = ASM_el("ASM_outputPopupText");
                 ASM_copyText(
                   text ? text.value : "",
-                  ASM_outputPopupKind == "diagnostics" ? "Diagnostics copied to clipboard." : "JSON copied to clipboard."
+                  ASM_outputPopupKind == "diagnostics" ? "Diagnostics copied to clipboard." : ASM_outputPopupKind == "disassembly" ? "Disassembly copied to clipboard." : "JSON copied to clipboard."
                 );
               });
               if(outputPopupClose) outputPopupClose.addEventListener("click",ASM_closeOutputPopup);
