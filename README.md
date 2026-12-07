@@ -74,7 +74,7 @@ Completed items remain checked; unchecked items are planned or still need furthe
 - [x] EMULATOR: VIDEO vaporlock compatibility (detect and display vertical blank)
 - [x] EMULATOR: Peripherals optionally expose a generic scriptable port facade together with a machine-readable API contract. EMU_PORT_SCRIPT consumes that interface and provides a reusable JavaScript scripting console. Serial Pro should be the first peripheral using it.
 - [x] EMULATOR: SYSTEM selector for all implemented APPLE II models, with OS ROM or character ROM picker
-- [ ] ASSEMBLER - disassembler tool
+- [x] ASSEMBLER - disassembler tool
 - [x] RETRO LAB: Real-time camera processing and a configurable [ConvertHGR tool](tools/ConvertHGR.html)
 - [x] RETRO LAB: HGR paint tool (https://hgrtool.art/imgedit.html)
 - [ ] RETRO LAB: Mockinboard PoC & C64 SID song to mockingboard exporter
