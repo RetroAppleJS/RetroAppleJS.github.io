@@ -105,6 +105,7 @@ The current implementations include:
 | Applied Engineering Serial Pro | Serial interface and real-time clock, with an attached browser terminal and an optional GPT serial peer |
 | AppleMouse II Interface | Original slot ROM with PIA command/handshake emulation and host mouse input |
 | LIRON / Apple 3.5 Disk Interface | SmartPort transport with attached UniDisk 3.5 and HD20 block-storage devices |
+| SID chip | Imaginary sound card with SID synthesiser chip |
 | Dithertizer II (`DITHER`) | Monochrome camera capture compatible with the original DSCAN 4.2 driver |
 | Color capture extension (`DITHER2`) | Experimental ConvertHGR-based capture that preserves HGR color-phase bits |
 
