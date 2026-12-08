@@ -61,23 +61,6 @@ Note that the markdown files here above must be compiled by a tool called [Docs_
 
 Completed items remain checked; unchecked items are planned or still need further development.
 
-- [x] EMULATOR: Experimental DITHER2 color HGR capture
-- [x] EMULATOR: KATAKANA apple][ J-plus keyboard & font logic
-- [x] EMULATOR: Pasteboard macro scripting with keyboard/paddle/mouse recording, playback, and conditional stops
-- [x] EMULATOR: Switch between US and Japanese Apple II keyboard layouts
-- [x] EMULATOR: Mockingboard sound emulation
-- [x] EMULATOR: Extend Mockingboard with voice emulation
-- [x] EMULATOR: Add memory expansion peripherals to complete compatibility (MS16K, SATURN, LEGEND, RAMFAC)
-- [x] EMULATOR: Extended URL instant configuration options
-- [x] EMULATOR: LIRON HD20 & UNIDISK - lossless pako track-by-track compression/decompression (see [implementation and RAM limits](docs/LIRON_TRACK_COMPRESSION.md))
-- [x] EMULATOR: HGR/HGR2/GR screen capture (.bin / .png / .animgif with timer or variable interval stopframe)
-- [x] EMULATOR: VIDEO vaporlock compatibility (detect and display vertical blank)
-- [x] EMULATOR: Peripherals optionally expose a generic scriptable port facade together with a machine-readable API contract. EMU_PORT_SCRIPT consumes that interface and provides a reusable JavaScript scripting console. Serial Pro should be the first peripheral using it.
-- [x] EMULATOR: SYSTEM selector for all implemented APPLE II models, with OS ROM or character ROM picker
-- [x] ASSEMBLER - disassembler tool
-- [x] RETRO LAB: Real-time camera processing and a configurable [ConvertHGR tool](tools/ConvertHGR.html)
-- [x] RETRO LAB: HGR paint tool (https://hgrtool.art/imgedit.html)
-- [x] RETRO LAB: HGR anim studio
 - [ ] Disassemble all available peripheral ROMs
 - [ ] DOCUMENTATION: Expand the documentation and examples in [asm](asm/)
 - [ ] TOOLS: Integrate number-base conversion, binary-file conversion, and pasteboard byte-stream generation into a common popup tool
