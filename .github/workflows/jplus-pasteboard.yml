@@ -1,0 +1,28 @@
+name: J-Plus Unicode pasteboard
+
+on:
+  push:
+    paths:
+      - 'res/EMU_DEVICE_keyboard.js'
+      - 'res/EMU_apple2roms.js'
+      - 'tests/jplus-pasteboard.test.js'
+      - '.github/workflows/jplus-pasteboard.yml'
+  pull_request:
+    paths:
+      - 'res/EMU_DEVICE_keyboard.js'
+      - 'res/EMU_apple2roms.js'
+      - 'tests/jplus-pasteboard.test.js'
+      - '.github/workflows/jplus-pasteboard.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  keyboard-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node tests/jplus-pasteboard.test.js
