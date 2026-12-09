@@ -17,7 +17,7 @@ var keycap_over,keycap_out,keycap_click;
 // establishes the placement; HTMLmap_A2_US provides the ASCII codes.
 // Single-character labels (including ー under 0) are front-center.
 // The keys' existing IDs are kept as the input-mapping identity; this table
-// adds only visual legends and does not encode or inject Unicode Katakana.
+// also provides the source legends for semantic J-Plus text input.
 var A2JP_KEYCAP_LEGENDS = {
     "34D8": ["｡", "/", "ア"],
     "C598": ["「", "/", "イ"],
@@ -62,6 +62,29 @@ var A2JP_KEYCAP_LEGENDS = {
     "85E1": ["セ", "/", "ョ"],
     "9C51": ["ソ", "/", "ッ"]
 };
+
+// Build the Unicode inverse lookup from the authentic keycap legends and
+// their existing ASCII encoder. No separate keyboard layout to maintain.
+function A2JP_kanaInputMap(asciiMap)
+{
+    var map = Object.create(null);
+    function add(label, key, shift)
+    {
+        if(!label || typeof(key)!=="string" || key.length!==1) return;
+        var normalized = label==="゛" ? "\u3099" :
+                         label==="゜" ? "\u309A" : label.normalize("NFKC").normalize("NFD");
+        map[normalized] = {keyCode:key.charCodeAt(0),shift:shift};
+    }
+    Object.keys(A2JP_KEYCAP_LEGENDS).forEach(function(id)
+    {
+        var labels = A2JP_KEYCAP_LEGENDS[id], key = asciiMap[id];
+        if(!key) return;
+        add(labels[0],key.Shift,true);
+        if(labels[1]!=="/") add(labels[1],key.val,false);
+        add(labels[2],key.val,false);
+    });
+    return map;
+}
 
 function A2Pkeys()
 {
@@ -315,6 +338,55 @@ function A2Pkeys()
 
         var skipped = 0;
 
+        // Only semantic text destined for the J-Plus keyboard is translated.
+        // Leave ASCII-only transfers (including explicit controls) untouched.
+        var model = typeof(EMU_system_get)==="function" ? EMU_system_get() : this.keycapModel;
+        if(model==="A2JP")
+        {
+            var map = A2JP_kanaInputMap(this.events_data.HTMLmap_A2_US);
+            // Normalize only Japanese text: ASCII and unrelated Unicode keep
+            // their existing semantics. Spacing voice marks need special
+            // treatment because NFKC would introduce a leading space.
+            var normalized = text.replace(/[\u3001\u3002\u300C\u300D\u3099-\u30FF\uFF61-\uFF9F]/g,
+                function(c)
+                {
+                    if(c==="\u309B") return "\u3099";
+                    if(c==="\u309C") return "\u309A";
+                    return c.normalize("NFKC").normalize("NFD");
+                });
+            var chars = Array.from(normalized);
+            if(chars.some(function(c){return !!map[c];}))
+            {
+                var batch = {initial:null};
+                var queue = this._pipeQueue;
+                chars.forEach(function(c)
+                {
+                    var kana = map[c];
+                    if(kana)
+                    {
+                        queue.push({keyCode:kana.keyCode,shift:kana.shift,kanaMode:"kana",batch:batch});
+                        return;
+                    }
+                    var code = c.codePointAt(0);
+                    if(code===0x0A)
+                    {
+                        // Restore the original mode before submitting a line:
+                        // the program may change the output mask on RETURN.
+                        queue.push({kanaMode:"restore",batch:batch});
+                        code=0x0D;
+                    }
+                    if(code>=0x61 && code<=0x7A) code-=0x20;
+                    if(code<=0x7F)
+                        queue.push({keyCode:code,kanaMode:code>0x20 && code<0x7F ? "roman" : null,batch:batch});
+                    else skipped++;
+                });
+                queue.push({kanaMode:"restore",batch:batch});
+                if(skipped && typeof(console)!=="undefined" && console.warn)
+                    console.warn("A2KBD:text skipped "+skipped+" unsupported Unicode character(s)");
+                return true;
+            }
+        }
+
         for(var i=0;i<text.length;i++)
         {
             var code = text.codePointAt(i);
@@ -414,10 +486,29 @@ function A2Pkeys()
     {
         return ctx && ctx.bRO===true
             ? this.lastkey
-            : this.polling(this.lastkey);
+            : this.polling(this.lastkey,ctx);
     }
 
-    this.polling = function(key)
+    // CTRL-T is a guest monitor output operation, not a keyboard soft switch.
+    // Read the live output mask and verify the mapped J-Plus monitor and font.
+    // Refuse to guess when a RAM overlay or a different ROM is in use.
+    function kanaState(ctx)
+    {
+        var hw=ctx && ctx.hw, vid=ctx && ctx.vid;
+        if(!hw || typeof(hw.safe_read)!=="function" ||
+           !vid || typeof(vid.getCharRomKey)!=="function" ||
+           vid.getCharRomKey()!=="A2_JP" ||
+           typeof(vid.setAnnunciator2)!=="function" || !vid.state)
+            return null;
+        if(hw.safe_read(0xFBB3)!==0xC9 || hw.safe_read(0xFBB4)!==0x94 ||
+           hw.safe_read(0xFBB7)!==0xA5 || hw.safe_read(0xFBB8)!==0x32 ||
+           hw.safe_read(0xFBB9)!==0x49 || hw.safe_read(0xFBBA)!==0xC0)
+            return null;
+        var mask=hw.safe_read(0x32);
+        return mask===0xFF ? "roman" : mask===0x3F ? "kana" : null;
+    }
+
+    this.polling = function(key,ctx)
     {
         // Polling is called by a real, side-effecting $C000 CPU read.
         this._guestPollCount++;
@@ -425,9 +516,47 @@ function A2Pkeys()
         // A physical/host keystroke already in the latch always wins.
         if(key & 0x80) return key;
 
-        if(this._pipePos < this._pipeQueue.length)
+        while(this._pipePos < this._pipeQueue.length)
         {
-            var entry = this._pipeQueue[this._pipePos++];
+            var entry = this._pipeQueue[this._pipePos];
+            if(entry && entry.batch && entry.kanaMode)
+            {
+                var batch=entry.batch;
+                var mode=kanaState(ctx);
+                if(batch.initial===null && mode) batch.initial=mode;
+                var target=entry.kanaMode==="restore" ? batch.initial : entry.kanaMode;
+
+                // If the guest did not echo CTRL-T through COUT, do not loop
+                // forever or silently deliver a wrongly encoded Japanese run.
+                if(!mode || (entry.toggleSent && mode!==target))
+                {
+                    if(typeof(console)!=="undefined" && console.warn)
+                        console.warn("A2KBD:text J-Plus paste stopped: guest monitor mode unavailable or CTRL-T not processed");
+                    while(this._pipePos<this._pipeQueue.length &&
+                          this._pipeQueue[this._pipePos].batch===batch) this._pipePos++;
+                    continue;
+                }
+
+                // Select the Kana bank only when required. This is equivalent
+                // to AN2 OFF ($C05C); keep it selected so existing Kana remains
+                // readable even after restoring the Roman output mask.
+                if(target==="kana" && ctx.vid.state.annunciator2!==false)
+                    ctx.vid.setAnnunciator2(false);
+
+                if(mode!==target)
+                {
+                    entry.toggleSent=true;
+                    // Do not dequeue the character yet. The guest consumes
+                    // this synthetic CTRL-T normally via $C000/$C010.
+                    entry={keyCode:0x14,shift:false};
+                }
+                else
+                {
+                    this._pipePos++;
+                    if(entry.kanaMode==="restore") continue;
+                }
+            }
+            else this._pipePos++;
             var k =
                 typeof(entry)=="number"
                     ? entry
@@ -451,6 +580,10 @@ function A2Pkeys()
             return k;
         }
 
+        // A trailing restore marker or an aborted batch may consume the last
+        // queue entry without producing a keyboard byte.
+        this._pipeQueue.length=0;
+        this._pipePos=0;
         return key;
     }
 
