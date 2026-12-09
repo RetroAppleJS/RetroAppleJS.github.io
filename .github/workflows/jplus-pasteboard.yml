@@ -5,12 +5,14 @@ on:
     paths:
       - 'res/EMU_DEVICE_keyboard.js'
       - 'res/EMU_apple2roms.js'
+      - 'res/EMU_cpu6502.js'
       - 'tests/jplus-pasteboard.test.js'
       - '.github/workflows/jplus-pasteboard.yml'
   pull_request:
     paths:
       - 'res/EMU_DEVICE_keyboard.js'
       - 'res/EMU_apple2roms.js'
+      - 'res/EMU_cpu6502.js'
       - 'tests/jplus-pasteboard.test.js'
       - '.github/workflows/jplus-pasteboard.yml'
 
