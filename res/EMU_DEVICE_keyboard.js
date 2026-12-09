@@ -562,6 +562,9 @@ function A2Pkeys()
                 if(!reason && entry.toggleSent && mode!==target)
                 {
                     var tick=ctx && ctx.cpuTick;
+                    // Start the timeout on the first poll after the latch
+                    // was cleared, not while the CTRL-T key is still pending.
+                    if(!entry.togglePolls) entry.toggleTick=tick;
                     var elapsed=Number.isFinite(tick) && Number.isFinite(entry.toggleTick)
                         ? tick-entry.toggleTick : null;
                     entry.togglePolls=(entry.togglePolls || 0)+1;
@@ -587,7 +590,6 @@ function A2Pkeys()
                 if(mode!==target)
                 {
                     entry.toggleSent=true;
-                    entry.toggleTick=ctx && ctx.cpuTick;
                     entry.togglePolls=0;
                     // Do not dequeue the character yet. The guest consumes
                     // this synthetic CTRL-T normally via $C000/$C010.
