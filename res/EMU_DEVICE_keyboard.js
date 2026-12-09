@@ -495,17 +495,44 @@ function A2Pkeys()
     function kanaState(ctx)
     {
         var hw=ctx && ctx.hw, vid=ctx && ctx.vid;
-        if(!hw || typeof(hw.safe_read)!=="function" ||
-           !vid || typeof(vid.getCharRomKey)!=="function" ||
-           vid.getCharRomKey()!=="A2_JP" ||
+        if(!hw || typeof(hw.safe_read)!=="function")
+            return {error:"hardware memory read unavailable"};
+        if(!vid || typeof(vid.getCharRomKey)!=="function" ||
            typeof(vid.setAnnunciator2)!=="function" || !vid.state)
-            return null;
-        if(hw.safe_read(0xFBB3)!==0xC9 || hw.safe_read(0xFBB4)!==0x94 ||
-           hw.safe_read(0xFBB7)!==0xA5 || hw.safe_read(0xFBB8)!==0x32 ||
-           hw.safe_read(0xFBB9)!==0x49 || hw.safe_read(0xFBBA)!==0xC0)
-            return null;
+            return {error:"video character-bank interface unavailable"};
+
+        var font=vid.getCharRomKey();
         var mask=hw.safe_read(0x32);
-        return mask===0xFF ? "roman" : mask===0x3F ? "kana" : null;
+        var cout=hw.safe_read(0x36) | (hw.safe_read(0x37)<<8);
+        var signature=[0xFBB3,0xFBB4,0xFBB7,0xFBB8,0xFBB9,0xFBBA]
+            .map(function(a){return hw.safe_read(a);});
+        var result={
+             mode:mask===0xFF ? "roman" : mask===0x3F ? "kana" : null
+            ,mask:mask
+            ,font:font
+            ,cout:cout
+            ,signature:signature
+            ,an2:vid.state.annunciator2
+        };
+        if(font!=="A2_JP") result.error="wrong character ROM (expected A2_JP)";
+        else if(signature.join(",")!=="201,148,165,50,73,192")
+            result.error="J-Plus monitor not mapped at $FBB3";
+        return result;
+    }
+
+    function kanaWarning(reason,state)
+    {
+        function hex(n,width)
+        {
+            return Number.isInteger(n) ? "$"+n.toString(16).toUpperCase().padStart(width,"0") : "?";
+        }
+        if(typeof(console)!=="undefined" && console.warn)
+            console.warn("A2KBD:text J-Plus paste stopped: "+reason+
+                " [font="+(state.font || "?")+
+                ", INVFLG="+hex(state.mask,2)+
+                ", COUT="+hex(state.cout,4)+
+                ", AN2="+(state.an2===undefined ? "?" : Number(state.an2))+
+                ", ROM="+(state.signature || []).map(function(n){return hex(n,2);}).join(" ")+"]");
     }
 
     this.polling = function(key,ctx)
@@ -522,16 +549,30 @@ function A2Pkeys()
             if(entry && entry.batch && entry.kanaMode)
             {
                 var batch=entry.batch;
-                var mode=kanaState(ctx);
+                var state=kanaState(ctx), mode=state.mode;
                 if(batch.initial===null && mode) batch.initial=mode;
                 var target=entry.kanaMode==="restore" ? batch.initial : entry.kanaMode;
+                var reason=state.error;
 
-                // If the guest did not echo CTRL-T through COUT, do not loop
-                // forever or silently deliver a wrongly encoded Japanese run.
-                if(!mode || (entry.toggleSent && mode!==target))
+                // $C010 means the keyboard latch was cleared, not that the
+                // guest has completed its COUT/CTRL-T processing. An unrelated
+                // $C000 read may occur before the monitor stores the new mask.
+                // Return an empty latch while waiting, without duplicating
+                // CTRL-T or consuming the next character.
+                if(!reason && entry.toggleSent && mode!==target)
                 {
-                    if(typeof(console)!=="undefined" && console.warn)
-                        console.warn("A2KBD:text J-Plus paste stopped: guest monitor mode unavailable or CTRL-T not processed");
+                    var tick=ctx && ctx.cpuTick;
+                    var elapsed=Number.isFinite(tick) && Number.isFinite(entry.toggleTick)
+                        ? tick-entry.toggleTick : null;
+                    entry.togglePolls=(entry.togglePolls || 0)+1;
+                    if(elapsed!==null && elapsed>=0 ? elapsed<250000 : entry.togglePolls<4096)
+                        return key;
+                    reason="CTRL-T was consumed but "+target+" output mask was not acknowledged";
+                }
+                if(!reason && !mode) reason="unsupported monitor output mask";
+                if(reason)
+                {
+                    kanaWarning(reason,state);
                     while(this._pipePos<this._pipeQueue.length &&
                           this._pipeQueue[this._pipePos].batch===batch) this._pipePos++;
                     continue;
@@ -546,6 +587,8 @@ function A2Pkeys()
                 if(mode!==target)
                 {
                     entry.toggleSent=true;
+                    entry.toggleTick=ctx && ctx.cpuTick;
+                    entry.togglePolls=0;
                     // Do not dequeue the character yet. The guest consumes
                     // this synthetic CTRL-T normally via $C000/$C010.
                     entry={keyCode:0x14,shift:false};
