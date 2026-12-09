@@ -100,8 +100,8 @@ physical keyboard mapping). `A2P_RL` is operational: it applies the one-byte
 and restores `$07` for `A2P_R`. `A2P_RJ` now installs the original
 J-Plus 2 KB Monitor ROM at `$F800-$FFFF`, preserving Applesoft BASIC at
 `$D000-$F7FF`. Switching back restores the full original monitor; the
-`A2_JP` character ROM is selected separately. Dedicated J-Plus keyboard
-hardware mapping is not yet implemented.
+`A2_JP` character ROM is selected separately. Physical key events retain the original Apple II ASCII encoder. Semantic
+Pasteboard input additionally supports Unicode Katakana (see below).
 
 **J-Plus character generator and soft switches:** The bundled `A2_JP`
 character ROM is the original 2,048-byte, 256-glyph Apple II J-Plus image
@@ -130,6 +130,40 @@ The underlying `A2KBD` event codes, key hash identities, and modifier
 semantics remain unchanged: the J-Plus monitor and the `$C05C/$C05D`
 character-generator selection perform Katakana output; keycaps are a visual
 representation, not Unicode text injection.
+
+**J-Plus Unicode Pasteboard:** Both the Pasteboard and the Pasteboard Script
+`text.type` API forward Unicode unchanged to the active semantic text
+destination. With `A2JP` and the motherboard keyboard selected, full-width
+and half-width Katakana are mapped through the same keycap/ASCII tables.
+Voiced syllables are decomposed into their base glyph and dakuten or
+handakuten. The encoder queues ordinary keyboard events and emits CTRL-T
+only when switching between Roman and Kana runs, checking the live
+monitor mask at `$32` when the guest reads the keyboard. It selects AN2
+OFF (equivalent to `$C05C`) for Kana and leaves that bank selected so
+already displayed Kana remains visible; the original output mask is
+restored before RETURN and at the end of the paste. ASCII-only transfers,
+other machine models, VIDEX routing, and raw key-event input are unchanged.
+
+For example, pasting `ハロー・ワールド` from normal mode generates
+`14 4A 29 30 25 2A 30 59 44 5E 14` (seven-bit keyboard codes; each
+CTRL-T is latched with bit 7 set as usual). This displays nine Kana cells
+when echoed by the original J-Plus monitor. The mechanism requires the
+J-Plus monitor/font and a guest that echoes CTRL-T through the monitor
+output path. If the ROM or mask is incompatible, or a switch is not
+observed, the remaining semantic batch is discarded with a console
+warning. Unsupported Unicode is skipped with a warning; Kanji and
+Hiragana transliteration are not provided.
+
+**BASIC source caveat:** The original line editor may store CTRL-T in
+the input buffer, and the raw ASCII equivalents of Kana are still the
+bytes received by guest applications. For executable Applesoft listings,
+prefer explicit ASCII plus runtime output, for example
+`NORMAL:POKE -16292,0:PRINT CHR$(20);"J)0%*0YD^";CHR$(20)`.
+The Unicode encoder does not rewrite BASIC source or arbitrary
+application data. ASCII-only and raw key-event paths remain available.
+
+Run the keyboard regression tests with
+`node tests/jplus-pasteboard.test.js`.
 
 **J-Plus body case:** The Composer v3 export in `res/COM_LAYOUT_CONFIG.js`
 embeds `A2P_Body.png` as `SYSTEM.CHASSIS_A2P` and `A2JP_Body.png`
