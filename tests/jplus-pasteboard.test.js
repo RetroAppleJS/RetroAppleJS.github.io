@@ -3,7 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../res/EMU_DEVICE_keyboard.js"), "utf8");
-const context = vm.createContext({oEMU:{}, console:{warn:function(){}}});
+const warnings = [];
+const context = vm.createContext({oEMU:{component:{CPU:{},ROM:{}}}, console:{warn:function(message){warnings.push(message);}}});
 vm.runInContext(source, context);
 const A2Pkeys = context.A2Pkeys;
 
@@ -23,18 +24,26 @@ function fixture(model,initial,options) {
     k.setSystemModel(model);
     var vid={state:{annunciator2:true},getCharRomKey:function(){return options.font||"A2_JP";},
         setAnnunciator2:function(v){this.state.annunciator2=v;}};
-    var ctx={hw:{safe_read:function(a){return a===0x32?mask:(options.badROM?0:monitor[a-0xF800]||0);}},vid:vid};
+    var ctx={hw:{safe_read:function(a){return a===0x32?mask:(options.badROM?0:monitor[a-0xF800]||0);}},vid:vid,cpuTick:0};
+    var delayedToggle=0;
     function drain() {
         var bytes=[], shifts=[], guard=1000;
         while(k.getInputState().queued && --guard) {
+            ctx.cpuTick+=1000;
             k.read(0,ctx);
-            if(!k.hasLatchedKey()) continue;
+            if(!k.hasLatchedKey()) {
+                if(delayedToggle && --delayedToggle===0) mask^=0xC0;
+                continue;
+            }
             var code=k.lastkey&0x7F;
             bytes.push(code); shifts.push(k.isLatchedShiftPressed());
             // Repeated reads must not consume another FIFO entry.
             assertEq(k.read(0,ctx),code|0x80,"stable latch");
             k.strobe();
-            if(code===0x14 && !options.noEcho) mask^=0xC0;
+            if(code===0x14 && !options.noEcho) {
+                if(options.delayedEcho) delayedToggle=options.delayedEcho;
+                else mask^=0xC0;
+            }
         }
         if(!guard)throw Error("FIFO did not drain");
         return {bytes:bytes,shifts:shifts,mask:mask,an2:vid.state.annunciator2};
@@ -73,7 +82,14 @@ function runTests() {
     check("ハロー","",{badROM:true,an2:true});
     check("ハロー","",{font:"A2_US",an2:true});
     check("ハロー",t,{noEcho:true});
+    if(!warnings.at(-1).includes("not acknowledged"))throw Error("missing CTRL-T timeout diagnostic");
+    check("ハロー",t+"J)0"+t,{delayedEcho:4,mask:0xFF});
     check("ハロー","",{initial:0x7F});
+    if(!warnings.at(-1).includes("INVFLG=$7F"))throw Error("missing mask diagnostic");
+    check("ハロー","",{badROM:true});
+    if(!warnings.at(-1).includes("monitor not mapped"))throw Error("missing ROM diagnostic");
+    check("ハロー","",{font:"A2_US"});
+    if(!warnings.at(-1).includes("font=A2_US"))throw Error("missing font diagnostic");
     var f=fixture("A2JP");
     f.k.receiveText({data:"ハ"}); f.k.receiveText({data:"ロ"});
     assertEq(f.drain().bytes,bytes(t+"J"+t+t+")"+t),"queued batches");
@@ -87,5 +103,56 @@ function runTests() {
     count++;
     return count;
 }
+// Run the actual RetroAppleJS 6502 core with the original Applesoft and
+// J-Plus monitor ROMs. The small bus harness drives the production keyboard
+// device and AN2 switch; no mock implements the CTRL-T output behaviour.
+vm.runInContext(romSource, context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, "../res/EMU_cpu6502.js"), "utf8"), context);
+
+function applesoftAcceptance() {
+    const rom = vm.runInContext('Apple2ROM("A2P_RJ"); apple2Rom', context);
+    const mem = new Uint8Array(65536);
+    mem.set(rom, 0xD000);
+    mem.fill(0xA0, 0x400, 0x800);
+    const k = new A2Pkeys();
+    k.setSystemModel("A2JP");
+    const vid={state:{annunciator2:true},getCharRomKey:function(){return "A2_JP";},
+        setAnnunciator2:function(v){this.state.annunciator2=v;}};
+    const ctx={hw:{safe_read:a=>mem[a]},vid:vid,cpuTick:0};
+    const cpu = new context.Cpu6502({
+        read(a) {
+            if(a===0xC000)return k.read(0,ctx);
+            if(a===0xC010){k.strobe();return 0;}
+            if(a===0xC05C || a===0xC05D){vid.setAnnunciator2(a===0xC05D);return 0;}
+            if(a>=0xC000 && a<0xD000)return 0;
+            return mem[a];
+        },
+        write(a,v) {
+            if(a>=0xD000)return;
+            if(a===0xC05C || a===0xC05D){vid.setAnnunciator2(a===0xC05D);return;}
+            if(a>=0xC000 && a<0xD000)return;
+            mem[a]=v;
+        }
+    });
+    function cycle(n){for(let i=0;i<n;i++){ctx.cpuTick++;cpu.cycle();}}
+    cpu.setState({pc:mem[0xFFFC]+256*mem[0xFFFD],sp:0xFD,p:0x20});
+    cycle(2000000);
+    k.receiveText({data:"POKE -16292,0\n"});
+    cycle(200000);
+    assertEq(vid.state.annunciator2,false,"Applesoft POKE selects Kana bank");
+    assertEq(mem[0x32],0xFF,"Applesoft output mask");
+    const row=mem[0x25],col=mem[0x24];
+    const start=0x400+(row%8)*0x80+Math.floor(row/8)*40+col;
+    const warningCount=warnings.length;
+    k.receiveText({data:"ハロー・ワールド"});
+    cycle(20000);
+    assertEq(warnings.length,warningCount,"no paste warning");
+    assertEq(Array.from(mem.slice(start,start+9)),
+        [0x0A,0x29,0x30,0x25,0x2A,0x30,0x19,0x04,0x1E],"actual Kana screen bytes");
+    assertEq(mem[0x32],0xFF,"restored actual output mask");
+    assertEq(k.getInputState().queued,0,"actual FIFO drained");
+}
+
 const count = runTests();
-console.log(count + " J-Plus pasteboard regression tests passed");
+applesoftAcceptance();
+console.log(count + " J-Plus keyboard regression tests and Applesoft ROM acceptance passed");
