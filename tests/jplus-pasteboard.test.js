@@ -1,9 +1,91 @@
 // Run with: node tests/jplus-pasteboard.test.js
-const fs=require("node:fs");
-const path=require("node:path");
-const vm=require("node:vm");
-const source=fs.readFileSync(path.join(__dirname,"../res/EMU_DEVICE_keyboard.js"),"utf8");
-const context=vm.createContext({oEMU:{},console:{warn:function(){}}});
-vm.runInContext(source,context);
-vm.runInContext("function assertEq(actual,expected,label) {\n    if(JSON.stringify(actual)!==JSON.stringify(expected))\n        throw Error(label+\": \"+JSON.stringify(actual)+\" != \"+JSON.stringify(expected));\n}\nfunction fixture(model,initial,options) {\n    options=options||{};\n    var k=new A2Pkeys(), mask=initial===undefined?0xFF:initial;\n    k.setSystemModel(model);\n    var signature={0xFBB3:0xC9,0xFBB4:0x94,0xFBB7:0xA5,0xFBB8:0x32,0xFBB9:0x49,0xFBBA:0xC0};\n    var vid={state:{annunciator2:true},getCharRomKey:function(){return options.font||\"A2_JP\";},\n        setAnnunciator2:function(v){this.state.annunciator2=v;}};\n    var ctx={hw:{safe_read:function(a){return a===0x32?mask:(options.badROM?0:signature[a]);}},vid:vid};\n    function drain() {\n        var bytes=[], shifts=[], guard=1000;\n        while(k.getInputState().queued && --guard) {\n            k.read(0,ctx);\n            if(!k.hasLatchedKey()) continue;\n            var code=k.lastkey&0x7F;\n            bytes.push(code); shifts.push(k.isLatchedShiftPressed());\n            // Repeated reads must not consume another FIFO entry.\n            assertEq(k.read(0,ctx),code|0x80,\"stable latch\");\n            k.strobe();\n            if(code===0x14 && !options.noEcho) mask^=0xC0;\n        }\n        if(!guard)throw Error(\"FIFO did not drain\");\n        return {bytes:bytes,shifts:shifts,mask:mask,an2:vid.state.annunciator2};\n    }\n    return {k:k,ctx:ctx,drain:drain};\n}\nfunction bytes(s){return Array.from(s,function(c){return c.charCodeAt(0);});}\nfunction runTests() {\n    var count=0;\n    function check(input,expected,opts) {\n        opts=opts||{};\n        var f=fixture(opts.model||\"A2JP\",opts.initial,opts);\n        f.k.receiveText({data:input});\n        var result=f.drain();\n        assertEq(result.bytes,bytes(expected),input);\n        if(opts.mask!==undefined)assertEq(result.mask,opts.mask,\"restored mask\");\n        if(opts.an2!==undefined)assertEq(result.an2,opts.an2,\"AN2\");\n        count++;\n        return result;\n    }\n    var t=\"\\x14\";\n    var sample=check(\"ハロー・ワールド\",t+\"J)0%*0YD^\"+t,{mask:0xFF,an2:false});\n    assertEq(sample.shifts,[false,false,true,false,true,true,false,false,false,true,false],\"shift flags\");\n    check(\"ﾊﾛｰ･ﾜｰﾙﾄﾞ\",t+\"J)0%*0YD^\"+t);\n    check(\"HELLO ハロー WORLD\",\"HELLO \"+t+\"J)0 \"+t+\"WORLD\");\n    check(\"ハロー\", \"J)0\",{initial:0x3F,mask:0x3F,an2:false});\n    check(\"HELLO\", \"HELLO\",{initial:0x3F,mask:0x3F,an2:true});\n    check(\"hello\\r\\nworld\",\"HELLO\\rWORLD\",{an2:true});\n    check(\"ハロー\\n\",t+\"J)0\"+t+\"\\r\",{mask:0xFF});\n    check(\"ガギグゲゴ\",t+\"6^7^8^9^:^\"+t);\n    check(\"パピプペポ\",t+\"J+K+L+M+N+\"+t);\n    check(\"ト゛ﾄﾞド\",t+\"D^D^D^\"+t);\n    check(\"。、「」・\",t+\"!$\\\"#%\"+t);\n    check(\"A/B ハ\",\"A/B \"+t+\"J\"+t);\n    check(\"ハロー\",\"\",{model:\"A2P\",an2:true});\n    check(\"ハロー\",\"\",{badROM:true,an2:true});\n    check(\"ハロー\",\"\",{font:\"A2_US\",an2:true});\n    check(\"ハロー\",t,{noEcho:true});\n    check(\"ハロー\",\"\",{initial:0x7F});\n    var f=fixture(\"A2JP\");\n    f.k.receiveText({data:\"ハ\"}); f.k.receiveText({data:\"ロ\"});\n    assertEq(f.drain().bytes,bytes(t+\"J\"+t+t+\")\"+t),\"queued batches\");\n    count++;\n    f=fixture(\"A2JP\");\n    f.k.receiveText({data:\"ハ\"});\n    f.k.read(0,{...f.ctx,bRO:true});\n    assertEq(f.k.hasLatchedKey(),false,\"safe read does not dispatch\");\n    f.k.stop_polling();\n    assertEq(f.drain().bytes,[],\"cancel\");\n    count++;\n    return count;\n}\nrunTests();",context);
-console.log("J-Plus pasteboard regression tests passed");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const source = fs.readFileSync(path.join(__dirname, "../res/EMU_DEVICE_keyboard.js"), "utf8");
+const context = vm.createContext({oEMU:{}, console:{warn:function(){}}});
+vm.runInContext(source, context);
+const A2Pkeys = context.A2Pkeys;
+
+function assertEq(actual,expected,label) {
+    if(JSON.stringify(actual)!==JSON.stringify(expected))
+        throw Error(label+": "+JSON.stringify(actual)+" != "+JSON.stringify(expected));
+}
+const romSource = fs.readFileSync(path.join(__dirname, "../res/EMU_apple2roms.js"), "utf8");
+const romBody = romSource.match(/const A2P_RJ = new Uint8Array\(\[([\s\S]*?)\]\)/);
+if (!romBody) throw Error("J-Plus monitor ROM is missing");
+const monitor = Array.from(romBody[1].matchAll(/0x([0-9A-Fa-f]{2})\b/g), m => parseInt(m[1],16));
+assertEq(monitor.length, 2048, "monitor ROM size");
+
+function fixture(model,initial,options) {
+    options=options||{};
+    var k=new A2Pkeys(), mask=initial===undefined?0xFF:initial;
+    k.setSystemModel(model);
+    var vid={state:{annunciator2:true},getCharRomKey:function(){return options.font||"A2_JP";},
+        setAnnunciator2:function(v){this.state.annunciator2=v;}};
+    var ctx={hw:{safe_read:function(a){return a===0x32?mask:(options.badROM?0:monitor[a-0xF800]||0);}},vid:vid};
+    function drain() {
+        var bytes=[], shifts=[], guard=1000;
+        while(k.getInputState().queued && --guard) {
+            k.read(0,ctx);
+            if(!k.hasLatchedKey()) continue;
+            var code=k.lastkey&0x7F;
+            bytes.push(code); shifts.push(k.isLatchedShiftPressed());
+            // Repeated reads must not consume another FIFO entry.
+            assertEq(k.read(0,ctx),code|0x80,"stable latch");
+            k.strobe();
+            if(code===0x14 && !options.noEcho) mask^=0xC0;
+        }
+        if(!guard)throw Error("FIFO did not drain");
+        return {bytes:bytes,shifts:shifts,mask:mask,an2:vid.state.annunciator2};
+    }
+    return {k:k,ctx:ctx,drain:drain};
+}
+function bytes(s){return Array.from(s,function(c){return c.charCodeAt(0);});}
+function runTests() {
+    var count=0;
+    function check(input,expected,opts) {
+        opts=opts||{};
+        var f=fixture(opts.model||"A2JP",opts.initial,opts);
+        f.k.receiveText({data:input});
+        var result=f.drain();
+        assertEq(result.bytes,bytes(expected),input);
+        if(opts.mask!==undefined)assertEq(result.mask,opts.mask,"restored mask");
+        if(opts.an2!==undefined)assertEq(result.an2,opts.an2,"AN2");
+        count++;
+        return result;
+    }
+    var t="\x14";
+    var sample=check("ハロー・ワールド",t+"J)0%*0YD^"+t,{mask:0xFF,an2:false});
+    assertEq(sample.shifts,[false,false,true,false,true,true,false,false,false,true,false],"shift flags");
+    check("ﾊﾛｰ･ﾜｰﾙﾄﾞ",t+"J)0%*0YD^"+t);
+    check("HELLO ハロー WORLD","HELLO "+t+"J)0 "+t+"WORLD");
+    check("ハロー", "J)0",{initial:0x3F,mask:0x3F,an2:false});
+    check("HELLO", "HELLO",{initial:0x3F,mask:0x3F,an2:true});
+    check("hello\r\nworld","HELLO\rWORLD",{an2:true});
+    check("ハロー\n",t+"J)0"+t+"\r",{mask:0xFF});
+    check("ガギグゲゴ",t+"6^7^8^9^:^"+t);
+    check("パピプペポ",t+"J+K+L+M+N+"+t);
+    check("ト゛ﾄﾞド",t+"D^D^D^"+t);
+    check("。、「」・",t+"!$\"#%"+t);
+    check("A/B ハ","A/B "+t+"J"+t);
+    check("ハロー","",{model:"A2P",an2:true});
+    check("ハロー","",{badROM:true,an2:true});
+    check("ハロー","",{font:"A2_US",an2:true});
+    check("ハロー",t,{noEcho:true});
+    check("ハロー","",{initial:0x7F});
+    var f=fixture("A2JP");
+    f.k.receiveText({data:"ハ"}); f.k.receiveText({data:"ロ"});
+    assertEq(f.drain().bytes,bytes(t+"J"+t+t+")"+t),"queued batches");
+    count++;
+    f=fixture("A2JP");
+    f.k.receiveText({data:"ハ"});
+    f.k.read(0,{...f.ctx,bRO:true});
+    assertEq(f.k.hasLatchedKey(),false,"safe read does not dispatch");
+    f.k.stop_polling();
+    assertEq(f.drain().bytes,[],"cancel");
+    count++;
+    return count;
+}
+const count = runTests();
+console.log(count + " J-Plus pasteboard regression tests passed");
