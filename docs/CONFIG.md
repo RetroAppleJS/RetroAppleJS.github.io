@@ -150,8 +150,13 @@ CTRL-T is latched with bit 7 set as usual). This displays nine Kana cells
 when echoed by the original J-Plus monitor. The mechanism requires the
 J-Plus monitor/font and a guest that echoes CTRL-T through the monitor
 output path. If the ROM or mask is incompatible, or a switch is not
-observed, the remaining semantic batch is discarded with a console
-warning. Unsupported Unicode is skipped with a warning; Kanji and
+acknowledged, the remaining semantic batch is discarded with a console
+warning. After the guest clears the keyboard strobe, the encoder allows
+up to 250,000 emulated CPU ticks (roughly 0.24 seconds at 1.023 MHz) for
+the monitor to update its mask, without injecting a duplicate CTRL-T.
+The diagnostic distinguishes a missing/wrong character ROM, incompatible
+mapped monitor, unsupported output mask, and CTRL-T timeout; it reports
+INVFLG, COUT vector, font, AN2 and the mapped ROM signature. Unsupported Unicode is skipped with a warning; Kanji and
 Hiragana transliteration are not provided.
 
 **BASIC source caveat:** The original line editor may store CTRL-T in
@@ -162,8 +167,10 @@ prefer explicit ASCII plus runtime output, for example
 The Unicode encoder does not rewrite BASIC source or arbitrary
 application data. ASCII-only and raw key-event paths remain available.
 
-Run the keyboard regression tests with
-`node tests/jplus-pasteboard.test.js`.
+Run the keyboard regression and headless 6502/Applesoft ROM acceptance
+tests with `node tests/jplus-pasteboard.test.js`. The acceptance case boots
+the actual bundled ROMs, runs `POKE -16292,0`, then checks all nine
+screen-memory cells for `ハロー・ワールド`.
 
 **J-Plus body case:** The Composer v3 export in `res/COM_LAYOUT_CONFIG.js`
 embeds `A2P_Body.png` as `SYSTEM.CHASSIS_A2P` and `A2JP_Body.png`
