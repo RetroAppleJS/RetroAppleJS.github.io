@@ -490,8 +490,9 @@ function A2Pkeys()
     }
 
     // CTRL-T is a guest monitor output operation, not a keyboard soft switch.
-    // Read the live output mask and verify the mapped J-Plus monitor and font.
-    // Refuse to guess when a RAM overlay or a different ROM is in use.
+    // Read the live output mask, but identify the physical J-Plus monitor
+    // independently of the CPU mapping: ProDOS frequently overlays it with
+    // language-card RAM. The CTRL-T acknowledgement checks actual guest output.
     function kanaState(ctx)
     {
         var hw=ctx && ctx.hw, vid=ctx && ctx.vid;
@@ -504,8 +505,10 @@ function A2Pkeys()
         var font=vid.getCharRomKey();
         var mask=hw.safe_read(0x32);
         var cout=hw.safe_read(0x36) | (hw.safe_read(0x37)<<8);
-        var signature=[0xFBB3,0xFBB4,0xFBB7,0xFBB8,0xFBB9,0xFBBA]
-            .map(function(a){return hw.safe_read(a);});
+        if(typeof(hw.safe_read_motherboard_rom)!=="function")
+            return {error:"physical motherboard ROM inspection unavailable",font:font,mask:mask,cout:cout,an2:vid.state.annunciator2};
+        var addresses=[0xFBB3,0xFBB4,0xFBB7,0xFBB8,0xFBB9,0xFBBA];
+        var signature=addresses.map(function(a){return hw.safe_read_motherboard_rom(a);});
         var result={
              mode:mask===0xFF ? "roman" : mask===0x3F ? "kana" : null
             ,mask:mask
@@ -516,7 +519,11 @@ function A2Pkeys()
         };
         if(font!=="A2_JP") result.error="wrong character ROM (expected A2_JP)";
         else if(signature.join(",")!=="201,148,165,50,73,192")
-            result.error="J-Plus monitor not mapped at $FBB3";
+            result.error="physical J-Plus monitor ROM signature mismatch";
+        // Only sample the mapped signature for diagnostics, never as a gate.
+        // No bank switching or forced monitor mapping is needed.
+        if(result.error)
+            result.mappedSignature=addresses.map(function(a){return hw.safe_read(a);});
         return result;
     }
 
@@ -532,7 +539,8 @@ function A2Pkeys()
                 ", INVFLG="+hex(state.mask,2)+
                 ", COUT="+hex(state.cout,4)+
                 ", AN2="+(state.an2===undefined ? "?" : Number(state.an2))+
-                ", ROM="+(state.signature || []).map(function(n){return hex(n,2);}).join(" ")+"]");
+                ", motherboard ROM="+(state.signature || []).map(function(n){return hex(n,2);}).join(" ")+
+                (state.mappedSignature ? ", mapped ROM/RAM="+state.mappedSignature.map(function(n){return hex(n,2);}).join(" ") : "")+"]");
     }
 
     this.polling = function(key,ctx)
