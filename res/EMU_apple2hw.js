@@ -447,6 +447,19 @@ function Apple2Hw(vid,keys)
     }
 
     /*
+     * Inspect the installed physical motherboard ROM, independently of
+     * MS16K / language-card overlays. This is not a CPU bus operation:
+     * it must not change the active RAM bank, soft switches, or bus timing.
+     * Return null for addresses outside the motherboard ROM.
+     */
+    this.safe_read_motherboard_rom = function(addr)
+    {
+        if(!Number.isInteger(addr) || addr<ROM_ADDR || addr>0xFFFF)
+            return null;
+        return apple2Rom[addr-ROM_ADDR] & 0xFF;
+    };
+
+    /*
      * Safe CPU-bus read.
      *
      * This reads the currently mapped CPU address space through the active
