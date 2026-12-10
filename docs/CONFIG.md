@@ -155,8 +155,14 @@ warning. After the guest clears the keyboard strobe, the encoder allows
 up to 250,000 emulated CPU ticks (roughly 0.24 seconds at 1.023 MHz) for
 the monitor to update its mask, without injecting a duplicate CTRL-T.
 The diagnostic distinguishes a missing/wrong character ROM, incompatible
-mapped monitor, unsupported output mask, and CTRL-T timeout; it reports
-INVFLG, COUT vector, font, AN2 and the mapped ROM signature. Unsupported Unicode is skipped with a warning; Kanji and
+physical motherboard monitor, unsupported output mask, and CTRL-T timeout;
+it reports INVFLG, COUT vector, font, AN2 and the physical ROM signature.
+ProDOS can map MS16K RAM over `$D000-$FFFF`, including `$FBB3`, while
+polling the keyboard. The encoder identifies the installed motherboard
+ROM through `hw.safe_read_motherboard_rom()` rather than the current CPU
+mapping. It never changes language-card switches; the live `$32` value
+still acknowledges actual guest CTRL-T processing. For a ROM mismatch,
+the warning additionally reports the CPU-mapped bytes. Unsupported Unicode is skipped with a warning; Kanji and
 Hiragana transliteration are not provided.
 
 **BASIC source caveat:** The original line editor may store CTRL-T in
@@ -170,7 +176,9 @@ application data. ASCII-only and raw key-event paths remain available.
 Run the keyboard regression and headless 6502/Applesoft ROM acceptance
 tests with `node tests/jplus-pasteboard.test.js`. The acceptance case boots
 the actual bundled ROMs, runs `POKE -16292,0`, then checks all nine
-screen-memory cells for `ハロー・ワールド`.
+screen-memory cells for `ハロー・ワールド`. The dedicated Chromium
+acceptance test `tests/jplus-pasteboard-prodos-browser.mjs` also boots the
+committed J-Plus ProDOS disk and repeats the same Pasteboard operation.
 
 **J-Plus body case:** The Composer v3 export in `res/COM_LAYOUT_CONFIG.js`
 embeds `A2P_Body.png` as `SYSTEM.CHASSIS_A2P` and `A2JP_Body.png`
