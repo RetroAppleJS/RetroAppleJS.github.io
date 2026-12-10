@@ -4,6 +4,10 @@ on:
   push:
     paths:
       - 'res/EMU_DEVICE_keyboard.js'
+      - 'res/EMU_apple2hw.js'
+      - 'res/EMU_CARD_ramcard.js'
+      - 'disks/ProDos/ProDOS_8_JPlus.dsk'
+      - 'tests/jplus-pasteboard-prodos-browser.mjs'
       - 'res/EMU_apple2roms.js'
       - 'res/EMU_cpu6502.js'
       - 'tests/jplus-pasteboard.test.js'
@@ -11,6 +15,10 @@ on:
   pull_request:
     paths:
       - 'res/EMU_DEVICE_keyboard.js'
+      - 'res/EMU_apple2hw.js'
+      - 'res/EMU_CARD_ramcard.js'
+      - 'disks/ProDos/ProDOS_8_JPlus.dsk'
+      - 'tests/jplus-pasteboard-prodos-browser.mjs'
       - 'res/EMU_apple2roms.js'
       - 'res/EMU_cpu6502.js'
       - 'tests/jplus-pasteboard.test.js'
@@ -28,3 +36,22 @@ jobs:
         with:
           node-version: '24'
       - run: node tests/jplus-pasteboard.test.js
+
+  prodos-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          npm install --no-save playwright@1.55.0
+          npx playwright install --with-deps chromium
+      - name: Boot real ProDOS and paste Katakana
+        run: |
+          python3 -m http.server 8000 >/tmp/jplus-pasteboard-http.log 2>&1 &
+          server=$!
+          trap 'kill $server || true' EXIT
+          sleep 2
+          RETROAPPLE_URL=http://127.0.0.1:8000 node tests/jplus-pasteboard-prodos-browser.mjs
